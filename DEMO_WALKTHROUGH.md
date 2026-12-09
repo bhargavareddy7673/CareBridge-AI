@@ -1,0 +1,12 @@
+# Curated 8-Step Competition Demo Walkthrough — CareBridge AI
+
+This walkthrough demonstrates the entire CareBridge AI innovation loop in under 5 minutes using clearly labeled synthetic data.
+
+1. **Instant Demo Sign-In:** Visit `/auth` and click **Enter Demo** for **Ananya Sharma (Candidate Demo — ICU RN, India, 4.5 yrs, IELTS 6.5)**.
+2. **Smart Resume Intelligence (`/candidate/resume`):** Download the synthetic sample PDF (`synthetic_icu_nurse_ananya.pdf`), upload it for PyMuPDF + spaCy extraction, observe the `unverified_extracted` warning banner, toggle skills, and confirm saving.
+3. **Hybrid Semantic Job Matching & Eligibility Gap (`/candidate/jobs`):** View UK NHS ICU vacancies where semantic similarity is high, yet mandatory eligibility strictly reads `PARTIALLY_ELIGIBLE_PENDING` due to missing IELTS 7.0, NMC CBT, OSCE, and PIN — proving semantic match never overrides licensing.
+4. **Career Digital Twin Studio (`/candidate/digital-twin`):** Adjust target country (`UK-NMC`), upgrade English to `IELTS 7.0 (W 6.5)`, check `UK NMC CBT`, `UK NMC OSCE`, `NMC Eval Cleared`, and `UK NMC PIN`, then click **Run Digital Twin Simulation**. Observe Before vs. After Recharts impact, unlocked eligible jobs delta, and save the scenario while your verified baseline profile remains untouched.
+5. **Knowledge Graph & Pathway Optimizer (`/candidate/knowledge-graph`, `/candidate/pathway-optimizer`):** Explore the interactive NetworkX regulatory graph (click nodes to inspect official URLs and Germany/SHA uncertainty flags), then test a tight `$300` budget in Pathway Optimizer to demonstrate explicit infeasibility diagnostics vs. `$2,500` feasible IELTS vs. OET routes.
+6. **Evidence-Grounded Career Assistant (`/candidate/assistant`):** Ask *"What are the NMC UK OSCE and CBT fees?"* (verified citations) and *"Can you guarantee my Canada NCLEX visa approval?"* (explicit abstention).
+7. **Employer Pipeline & WHO 2023 Safeguards (`/auth` -> Employer Demo):** Sign in as **Royal Nightingale NHS Trust**, inspect **Workforce Simulator** (`500` synthetic profiles) and **Ethical Recruitment** (showing Grace Mensah's Ghana origin triggers employer active-recruitment compliance prompts without penalizing her individual candidate score).
+8. **Admin Governance & AI Evaluation Lab (`/auth` -> Admin Demo):** Inspect flagged high-risk fraud demo listings, audit logs, credential SHA-256 verification queue, and empirical benchmark charts.

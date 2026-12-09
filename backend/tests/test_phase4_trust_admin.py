@@ -1,0 +1,126 @@
+def _login(client, email: str, password: str) -> str:
+    res = client.post("/api/v1/auth/login", json={"email": email, "password": password})
+    assert res.status_code == 200
+    return res.json()["access_token"]
+
+
+def test_who_safeguards_ethical_policy_non_discriminatory(client):
+    # Ghana is on WHO 2023 Safeguards List -> employer warning, but explicitly protects individual applicants
+    gh_res = client.get("/api/v1/trust/ethics/overview?source_country_iso=GH").json()
+    assert gh_res["safeguard_list_count"] == 55
+    assert gh_res["active_recruitment_warning"] is True
+    assert len(gh_res["warnings"]) == 1
+    assert "retain the right" in gh_res["warnings"][0]["individual_rights_note"]
+
+    # India is not on the 55-country list
+    in_res = client.get("/api/v1/trust/ethics/overview?source_country_iso=IN").json()
+    assert in_res["active_recruitment_warning"] is False
+
+
+def test_credential_upload_sha256_integrity_and_human_review(client):
+    cand_token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    admin_token = _login(client, "admin@carebridge.ai", "DemoAdmin2026!")
+
+    pdf_payload = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF"
+    up_res = client.post(
+        "/api/v1/trust/credentials/upload",
+        headers={"Authorization": f"Bearer {cand_token}"},
+        data={"title": "Karnataka Nursing Registration Certificate", "credential_type": "License"},
+        files={"file": ("license.pdf", pdf_payload, "application/pdf")},
+    )
+    assert up_res.status_code == 201
+    cred = up_res.json()
+    assert cred["status"] == "Submitted"
+    assert len(cred["sha256_hash"]) == 64
+    assert "does NOT prove official credential authenticity" in cred["integrity_disclaimer"]
+
+    # Integrity verification succeeds
+    integ = client.get(
+        f"/api/v1/trust/credentials/{cred['id']}/integrity",
+        headers={"Authorization": f"Bearer {cand_token}"},
+    )
+    assert integ.status_code == 200
+    assert integ.json()["integrity_intact"] is True
+
+    # Candidate cannot call admin review endpoint
+    forbidden = client.post(
+        f"/api/v1/admin/credentials/{cred['id']}/review",
+        headers={"Authorization": f"Bearer {cand_token}"},
+        json={"new_status": "Reviewed", "comment": "Self review attempt"},
+    )
+    assert forbidden.status_code == 403
+
+    # External verification requires an explicit reference
+    missing_ref = client.post(
+        f"/api/v1/admin/credentials/{cred['id']}/review",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={"new_status": "Externally verified", "comment": "Missing ref"},
+    )
+    assert missing_ref.status_code == 400
+
+    # Admin completes auditable review
+    rev = client.post(
+        f"/api/v1/admin/credentials/{cred['id']}/review",
+        headers={"Authorization": f"Bearer {admin_token}"},
+        json={
+            "new_status": "Reviewed",
+            "comment": "Document clear and SHA-256 verified; queued for primary-source check.",
+        },
+    )
+    assert rev.status_code == 200
+    assert rev.json()["new_status"] == "Reviewed"
+
+
+def test_career_assistant_citations_and_abstention(client):
+    token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # Grounded regulatory question
+    ok_res = client.post(
+        "/api/v1/trust/assistant/ask",
+        headers=headers,
+        json={"question": "What are the NMC UK fees and English IELTS requirements for overseas nurses?"},
+    )
+    assert ok_res.status_code == 200
+    body = ok_res.json()
+    assert body["grounded"] is True
+    assert body["abstained"] is False
+    assert len(body["citations"]) >= 1
+    assert any("nmc.org.uk" in c["source_url"] for c in body["citations"])
+
+    # Unverifiable / out-of-scope question must abstain
+    abs_res = client.post(
+        "/api/v1/trust/assistant/ask",
+        headers=headers,
+        json={"question": "Can you guarantee my Canada NCLEX salary prediction?"},
+    )
+    assert abs_res.status_code == 200
+    abs_body = abs_res.json()
+    assert abs_body["abstained"] is True
+    assert abs_body["citations"] == []
+
+
+def test_employer_workforce_simulator_and_admin_overview(client):
+    emp_token = _login(client, "recruiter@nhs-royaldemo.uk.example", "DemoEmployer2026!")
+    admin_token = _login(client, "admin@carebridge.ai", "DemoAdmin2026!")
+
+    sim_res = client.post(
+        "/api/v1/trust/workforce-simulator",
+        headers={"Authorization": f"Bearer {emp_token}"},
+        json={
+            "target_country_code": "UK",
+            "assume_language_training": True,
+            "assume_exam_prep_sponsorship": True,
+            "use_synthetic_pool": True,
+        },
+    )
+    assert sim_res.status_code == 200
+    sim = sim_res.json()
+    assert sim["is_illustrative_simulation"] is True
+    assert sim["pool_size"] >= 2
+    assert sim["post_intervention_eligible"] >= sim["baseline_breakdown"]["eligible_now"]
+
+    admin_ov = client.get("/api/v1/admin/overview", headers={"Authorization": f"Bearer {admin_token}"})
+    assert admin_ov.status_code == 200
+    assert admin_ov.json()["jobs_flagged"] >= 1
+    assert admin_ov.json()["regulatory_nodes_total"] >= 20

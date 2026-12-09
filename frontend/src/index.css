@@ -1,0 +1,164 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --cb-navy-950: #061326;
+    --cb-navy-900: #0a1f3d;
+    --cb-navy-800: #12315c;
+    --cb-teal-700: #0f766e;
+    --cb-teal-600: #0d9488;
+    --cb-teal-50: #f0fdfa;
+    --cb-surface: #ffffff;
+    --cb-bg: #f8fafc;
+  }
+
+  body {
+    font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background-color: var(--cb-bg);
+    color: #0f172a;
+    line-height: 1.55;
+  }
+
+  /* Accessible focus indicators */
+  :focus-visible {
+    outline: 2px solid #0d9488;
+    outline-offset: 2px;
+  }
+
+  /* Prevent iOS auto-zoom and maintain accessible control heights */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
+  select,
+  textarea {
+    font-size: max(0.9375rem, 1em);
+  }
+}
+
+/* Subtle purposeful UI reveal respecting reduced-motion preferences */
+@keyframes cbFadeSlideUp {
+  from {
+    opacity: 0.96;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cb-fade-in {
+  @media (prefers-reduced-motion: no-preference) {
+    animation: cbFadeSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+
+.cb-card-interactive {
+  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cb-card-interactive:hover {
+    border-color: #cbd5e1;
+    box-shadow: 0 8px 24px -12px rgba(10, 31, 61, 0.14);
+    transform: translateY(-1px);
+  }
+}
+
+/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgba(6, 19, 38, 0.55);
+  backdrop-filter: blur(2px);
+}
+
+/* Screen-reader only utility */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Skip link */
+.skip-link {
+  position: absolute;
+  left: -9999px;
+  top: 0;
+  z-index: 100;
+  background: #0a1f3d;
+  color: #ffffff;
+  padding: 0.75rem 1.25rem;
+  font-weight: 600;
+}
+
+.skip-link:focus {
+  left: 1rem;
+  top: 1rem;
+  border-radius: 0.5rem;
+}
+
+/* Tabular numbers for cost, durations & readiness figures */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Native <details> disclosure chevron & smooth intrinsic reveal (Modern Web Guidance) */
+.cb-disclosure > summary::-webkit-details-marker {
+  display: none;
+}
+
+.cb-disclosure .cb-disclosure-icon {
+  transform: rotate(-90deg);
+}
+
+.cb-disclosure[open] .cb-disclosure-icon {
+  transform: rotate(0deg);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .cb-disclosure .cb-disclosure-icon {
+    transition: transform 0.2s ease;
+  }
+}
+
+/* Responsive stacked table on narrow mobile viewports */
+@media (max-width: 640px) {
+  .responsive-table thead {
+    position: absolute;
+    clip-path: inset(50%);
+    height: 1px;
+    width: 1px;
+    overflow: hidden;
+  }
+
+  .responsive-table tr {
+    display: block;
+    border-bottom: 2px solid #e2e8f0;
+    padding: 0.75rem 0;
+  }
+
+  .responsive-table td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    padding: 0.35rem 0.75rem;
+    text-align: right;
+  }
+
+  .responsive-table td::before {
+    content: attr(data-label);
+    font-weight: 600;
+    color: #475569;
+    text-align: left;
+  }
+}

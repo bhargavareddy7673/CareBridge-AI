@@ -1,0 +1,110 @@
+const API_BASE = import.meta.env.VITE_API_BASE_URL || '/api/v1';
+
+export class ApiError extends Error {
+  status: number;
+  detail: string;
+
+  constructor(status: number, detail: string) {
+    super(detail);
+    this.status = status;
+    this.detail = detail;
+  }
+}
+
+export function getStoredToken(): string | null {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
+      return window.localStorage.getItem('carebridge_token');
+    }
+  } catch {
+    // ignore storage restriction
+  }
+  return null;
+}
+
+export function setStoredToken(token: string | null): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.setItem === 'function') {
+      if (token) {
+        window.localStorage.setItem('carebridge_token', token);
+      } else {
+        window.localStorage.removeItem('carebridge_token');
+      }
+    }
+  } catch {
+    // ignore storage restriction
+  }
+}
+
+export async function apiRequest<T>(
+  path: string,
+  options: RequestInit = {}
+): Promise<T> {
+  const token = getStoredToken();
+  const headers = new Headers(options.headers || {});
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+  if (!(options.body instanceof FormData) && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...options,
+    headers,
+  }).catch(() => {
+    throw new ApiError(
+      0,
+      'Unable to reach CareBridge AI right now. Please check that the service is running and try again.'
+    );
+  });
+
+  if (!res.ok) {
+    let detail =
+      res.status >= 500
+        ? 'Something went wrong on our side while processing your request. Please try again in a moment.'
+        : res.status === 401
+        ? 'Your session has expired or your credentials were not recognized. Please sign in again.'
+        : res.status === 403
+        ? 'You do not have permission to perform this action.'
+        : 'Please review the information you entered and try again.';
+    try {
+      const data = await res.json();
+      if (typeof data?.detail === 'string' && data.detail.trim()) {
+        detail = data.detail;
+      } else if (typeof data?.detail?.message === 'string' && data.detail.message.trim()) {
+        detail = data.detail.message;
+      } else if (Array.isArray(data?.detail)) {
+        detail = data.detail
+          .map((d: { msg?: string }) => d.msg || 'Invalid input')
+          .join('; ');
+      }
+    } catch {
+      // keep friendly non-json error message
+    }
+    throw new ApiError(res.status, detail);
+  }
+
+  if (res.status === 204) {
+    return undefined as T;
+  }
+  return res.json() as Promise<T>;
+}
+
+export interface UserInfo {
+  id: number;
+  email: string;
+  full_name: string;
+  role: 'candidate' | 'employer' | 'admin';
+  is_active: boolean;
+  is_demo: boolean;
+  created_at: string;
+}
+
+export interface DemoAccount {
+  role: 'candidate' | 'employer' | 'admin';
+  label: string;
+  email: string;
+  password: string;
+  description: string;
+}

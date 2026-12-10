@@ -399,7 +399,45 @@ export function EmployerJobsPage({
               description="When healthcare professionals apply to your open jobs, you can review their readiness and schedule interviews here."
             />
           ) : (
-            <div className="overflow-x-auto">
+            <>
+            <div className="space-y-3 md:hidden">
+              {apps.map((a) => {
+                const eligInfo = formatEligibilityStatus(a.eligibility_status);
+                return (
+                  <div key={a.id} className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-[#0a1f3d]">{cleanPersonName(a.candidate_name)}</p>
+                        <p className="text-xs text-slate-600">
+                          {a.candidate_specialization} ({a.candidate_experience} yrs)
+                        </p>
+                      </div>
+                      <Badge tone="navy">{a.status}</Badge>
+                    </div>
+                    <p className="text-xs text-slate-700">{cleanJobTitle(a.job_title)}</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      <Badge tone="teal">{formatPct(a.match_score_semantic)} Job Match</Badge>
+                      <Badge tone={eligInfo.tone}>{eligInfo.label}</Badge>
+                    </div>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="w-full"
+                      onClick={() => {
+                        setEditingApp(a);
+                        setNextStatus(a.status);
+                        setInterviewAt(a.interview_scheduled_at || '');
+                        setInterviewNotes(a.interview_notes || '');
+                      }}
+                    >
+                      <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
+                      Manage Stage
+                    </Button>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="hidden md:block overflow-x-auto">
               <table className="responsive-table w-full text-left text-sm">
                 <thead className="border-b border-slate-200 text-xs uppercase text-slate-500">
                   <tr>
@@ -443,7 +481,7 @@ export function EmployerJobsPage({
                               setInterviewNotes(a.interview_notes || '');
                             }}
                           >
-                            <Calendar className="h-3.5 w-3.5" />
+                            <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
                             Manage Stage
                           </Button>
                         </td>
@@ -453,6 +491,7 @@ export function EmployerJobsPage({
                 </tbody>
               </table>
             </div>
+            </>
           )}
         </Card>
       )}

@@ -10,6 +10,17 @@
     --cb-teal-50: #f0fdfa;
     --cb-surface: #ffffff;
     --cb-bg: #f8fafc;
+    --cb-target-size: 24px;
+  }
+
+  @media (pointer: coarse) {
+    :root {
+      --cb-target-size: 44px;
+    }
+  }
+
+  html {
+    scroll-padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
   }
 
   body {
@@ -17,6 +28,28 @@
     background-color: var(--cb-bg);
     color: #0f172a;
     line-height: 1.55;
+    overflow-wrap: break-word;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p,
+  li {
+    text-wrap: pretty;
+  }
+
+  :where(a, code) {
+    overflow-wrap: anywhere;
+  }
+
+  img,
+  video {
+    max-inline-size: 100%;
+    block-size: auto;
   }
 
   /* Accessible focus indicators */
@@ -29,11 +62,72 @@
   input:not([type="checkbox"]):not([type="radio"]):not([type="range"]),
   select,
   textarea {
-    font-size: max(0.9375rem, 1em);
+    font-size: max(1rem, 1em);
   }
 }
 
-/* Subtle purposeful UI reveal respecting reduced-motion preferences */
+/* Coarse-pointer touch target minimum without shrinking desktop density */
+@media (pointer: coarse) {
+  :where(button, select, input:not([type="checkbox"], [type="radio"], [type="range"]), nav a) {
+    min-block-size: var(--cb-target-size);
+  }
+}
+
+/* Safe-area bottom padding for fixed mobile app navigation */
+.cb-bottom-nav {
+  padding-bottom: max(0.5rem, env(safe-area-inset-bottom, 0px));
+  padding-left: max(0.5rem, env(safe-area-inset-left, 0px));
+  padding-right: max(0.5rem, env(safe-area-inset-right, 0px));
+}
+
+.cb-main-safe-bottom {
+  padding-bottom: calc(5.25rem + env(safe-area-inset-bottom, 0px));
+}
+
+@media (min-width: 1024px) {
+  .cb-main-safe-bottom {
+    padding-bottom: 1.5rem;
+  }
+}
+
+/* Horizontal scrollable category strip on mobile/tablet */
+.cb-scroll-strip {
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  scroll-snap-type: x proximity;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+
+.cb-scroll-strip::-webkit-scrollbar {
+  display: none;
+}
+
+.cb-scroll-strip > * {
+  flex-shrink: 0;
+  scroll-snap-align: start;
+}
+
+/* Container-aware multi-column grid (Modern Web Guidance) */
+.cb-responsive-grid {
+  container-type: inline-size;
+  container-name: cbgrid;
+}
+
+@container cbgrid (inline-size > 40rem) {
+  .cb-grid-cards {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@container cbgrid (inline-size > 66rem) {
+  .cb-grid-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+/* Subtle purposeful UI transitions respecting reduced-motion */
 @keyframes cbFadeSlideUp {
   from {
     opacity: 0.96;
@@ -47,23 +141,11 @@
 
 .cb-fade-in {
   @media (prefers-reduced-motion: no-preference) {
-    animation: cbFadeSlideUp 0.2s cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: cbFadeSlideUp 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 }
 
-.cb-card-interactive {
-  transition: border-color 0.2s ease, box-shadow 0.2s ease, transform 0.2s ease;
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .cb-card-interactive:hover {
-    border-color: #cbd5e1;
-    box-shadow: 0 8px 24px -12px rgba(10, 31, 61, 0.14);
-    transform: translateY(-1px);
-  }
-}
-
-/* Native <dialog> modal scroll containment (Modern Web Guidance) */
+/* Native <dialog> modal & bottom-sheet scroll containment */
 dialog:modal {
   overscroll-behavior: contain;
 }
@@ -71,8 +153,20 @@ dialog:modal {
 dialog::backdrop {
   overflow: hidden;
   overscroll-behavior: contain;
-  background-color: rgba(6, 19, 38, 0.55);
+  background-color: rgba(6, 19, 38, 0.52);
   backdrop-filter: blur(2px);
+}
+
+/* Mobile bottom sheet anchoring on viewports < 640px */
+@media (max-width: 639px) {
+  dialog.cb-bottom-sheet {
+    margin: auto 0 0 0;
+    width: 100%;
+    max-width: 100%;
+    border-bottom-left-radius: 0;
+    border-bottom-right-radius: 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
 }
 
 /* Screen-reader only utility */
@@ -111,7 +205,7 @@ dialog::backdrop {
   font-variant-numeric: tabular-nums;
 }
 
-/* Native <details> disclosure chevron & smooth intrinsic reveal (Modern Web Guidance) */
+/* Native <details> disclosure chevron */
 .cb-disclosure > summary::-webkit-details-marker {
   display: none;
 }
@@ -130,7 +224,14 @@ dialog::backdrop {
   }
 }
 
-/* Responsive stacked table on narrow mobile viewports */
+/* Forced colors support for current-page indicators */
+@media (forced-colors: active) {
+  [aria-current="page"] {
+    outline: 2px solid Highlight;
+  }
+}
+
+/* Responsive stacked tables on narrow mobile viewports */
 @media (max-width: 640px) {
   .responsive-table thead {
     position: absolute;

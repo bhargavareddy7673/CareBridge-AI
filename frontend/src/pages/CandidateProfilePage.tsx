@@ -1,10 +1,38 @@
 import React, { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
-import { ArrowRight, CheckCircle2, FileSearch, Save, Trash2 } from 'lucide-react';
-import { apiRequest } from '@/api/client';
-import { Alert, Badge, Button, Card, HelpTip, LoadingState, ModalDialog, PageIntro } from '@/components/ui';
+import {
+  ArrowRight,
+  CheckCircle2,
+  FileSearch,
+  FolderCheck,
+  Save,
+  Trash2,
+  Upload,
+} from 'lucide-react';
+import { apiRequest, isAbortError } from '@/api/client';
+import {
+  Alert,
+  Badge,
+  Button,
+  Card,
+  DisclosureSection,
+  HelpTip,
+  HorizontalPillBar,
+  LoadingState,
+  ModalDialog,
+  PageIntro,
+} from '@/components/ui';
 import { useAuth } from '@/context/AuthContext';
-import { cleanPersonName, HEALTHCARE_GLOSSARY } from '@/lib/carebridgeLabels';
+import { cleanPersonName, formatIeltsSummary, HEALTHCARE_GLOSSARY } from '@/lib/carebridgeLabels';
+
+type ProfileGroup =
+  | 'personal'
+  | 'education'
+  | 'skills'
+  | 'resume'
+  | 'language'
+  | 'documents'
+  | 'preferences';
 
 interface ProfileState {
   display_name: string;
@@ -21,9 +49,13 @@ interface ProfileState {
   exam_status: Record<string, boolean>;
   registration_status: Record<string, boolean>;
   skills: string[];
-  qualifications: Array<{ degree_title: string; institution: string; country: string; completion_year?: number | null; duration_years: number }>;
-  certifications_detail: Array<{ name: string; issuing_body: string; issue_year?: number | null }>;
-  experiences: Array<{ job_title: string; facility_name: string; country: string; specialty: string; years_duration: number }>;
+  qualifications: Array<{
+    degree_title: string;
+    institution: string;
+    country: string;
+    completion_year?: number | null;
+    duration_years: number;
+  }>;
   resume_reviewed: boolean;
   is_synthetic: boolean;
 }
@@ -32,6 +64,13 @@ interface SkillOption {
   id: number;
   name: string;
   category: string;
+}
+
+interface CredentialSummary {
+  id: number;
+  title: string;
+  credential_type: string;
+  status: string;
 }
 
 const COUNTRY_OPTIONS = [
@@ -54,7 +93,6 @@ const NURSING_SPECIALTIES = [
   'Emergency & Trauma Nursing',
   'Cardiac & Telemetry Nursing',
   'Perioperative Nursing',
-  'Pediatric & Neonatal Care',
   'Pediatric & Neonatal Nursing',
   'Geriatric Nursing',
   'Oncology Nursing',
@@ -62,13 +100,26 @@ const NURSING_SPECIALTIES = [
   'General Nursing',
 ];
 
+const PROFILE_GROUPS: Array<{ id: ProfileGroup; label: string }> = [
+  { id: 'personal', label: 'Personal Info' },
+  { id: 'language', label: 'Languages & Exams' },
+  { id: 'education', label: 'Education & Work' },
+  { id: 'skills', label: 'Clinical Skills' },
+  { id: 'resume', label: 'Resume Upload' },
+  { id: 'documents', label: 'Documents' },
+  { id: 'preferences', label: 'Preferences & Privacy' },
+];
+
 export function CandidateProfilePage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
 
+  const [activeGroup, setActiveGroup] = useState<ProfileGroup>('personal');
   const [profile, setProfile] = useState<ProfileState | null>(null);
   const [skillCatalog, setSkillCatalog] = useState<SkillOption[]>([]);
+  const [credentials, setCredentials] = useState<CredentialSummary[]>([]);
 
+  // Form states grouped clearly
   const [displayName, setDisplayName] = useState('');
   const [profession, setProfession] = useState('Registered Nurse');
   const [specialization, setSpecialization] = useState('Critical Care & ICU Nursing');
@@ -80,11 +131,20 @@ export function CandidateProfilePage() {
   const [preferredCountries, setPreferredCountries] = useState<string[]>(['UK', 'DE', 'AE']);
   const [summary, setSummary] = useState('');
 
+  // Complete IELTS 4-component + OET + German states
   const [ieltsOverall, setIeltsOverall] = useState('');
+  const [ieltsListening, setIeltsListening] = useState('');
+  const [ieltsReading, setIeltsReading] = useState('');
   const [ieltsWriting, setIeltsWriting] = useState('');
+  const [ieltsSpeaking, setIeltsSpeaking] = useState('');
   const [oetGrade, setOetGrade] = useState('');
+  const [oetListening, setOetListening] = useState('');
+  const [oetReading, setOetReading] = useState('');
+  const [oetWriting, setOetWriting] = useState('');
+  const [oetSpeaking, setOetSpeaking] = useState('');
   const [germanCefr, setGermanCefr] = useState('None');
 
+  // Self-reported declarations
   const [homeLicense, setHomeLicense] = useState(false);
   const [goodStanding, setGoodStanding] = useState(false);
   const [ukCbt, setUkCbt] = useState(false);
@@ -99,6 +159,16 @@ export function CandidateProfilePage() {
   const [degreeTitle, setDegreeTitle] = useState('BSc Nursing (4-Year)');
   const [degreeInstitution, setDegreeInstitution] = useState('');
 
+  // Inline staged resume upload inside Profile
+  const [uploadingResume, setUploadingResume] = useState(false);
+  const [stagedResume, setStagedResume] = useState<{
+    specialization: string;
+    years_experience: number;
+    skills: string[];
+    language_proficiency: Record<string, string | number>;
+    qualifications: Array<{ degree_title: string; duration_years: number }>;
+  } | null>(null);
+
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [deleteOpen, setDeleteOpen] = useState(false);
@@ -106,13 +176,16 @@ export function CandidateProfilePage() {
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    const controller = new AbortController();
     Promise.all([
-      apiRequest<ProfileState>('/profiles/me'),
-      apiRequest<SkillOption[]>('/reference/skills'),
+      apiRequest<ProfileState>('/profiles/me', { signal: controller.signal }),
+      apiRequest<SkillOption[]>('/reference/skills', { signal: controller.signal }),
+      apiRequest<CredentialSummary[]>('/trust/credentials/me', { signal: controller.signal }).catch(() => []),
     ])
-      .then(([p, skills]) => {
+      .then(([p, skills, creds]) => {
         setProfile(p);
         setSkillCatalog(skills);
+        setCredentials(creds);
         setDisplayName(cleanPersonName(p.display_name));
         setProfession(p.profession || 'Registered Nurse');
         setSpecialization(p.specialization || 'General Nursing');
@@ -126,8 +199,15 @@ export function CandidateProfilePage() {
 
         const lp = p.language_proficiency || {};
         setIeltsOverall(lp.IELTS_overall ? String(lp.IELTS_overall) : '');
+        setIeltsListening(lp.IELTS_listening ? String(lp.IELTS_listening) : '');
+        setIeltsReading(lp.IELTS_reading ? String(lp.IELTS_reading) : '');
         setIeltsWriting(lp.IELTS_writing ? String(lp.IELTS_writing) : '');
+        setIeltsSpeaking(lp.IELTS_speaking ? String(lp.IELTS_speaking) : '');
         setOetGrade(lp.OET_grade ? String(lp.OET_grade) : '');
+        setOetListening(lp.OET_listening ? String(lp.OET_listening) : '');
+        setOetReading(lp.OET_reading ? String(lp.OET_reading) : '');
+        setOetWriting(lp.OET_writing ? String(lp.OET_writing) : '');
+        setOetSpeaking(lp.OET_speaking ? String(lp.OET_speaking) : '');
         setGermanCefr(String(lp.German_CEFR || 'None'));
 
         const regs = p.registration_status || {};
@@ -148,8 +228,16 @@ export function CandidateProfilePage() {
           setDegreeInstitution(p.qualifications[0].institution || '');
         }
       })
-      .catch((err) => setError(err instanceof Error ? err.message : 'Unable to load your profile.'))
-      .finally(() => setLoading(false));
+      .catch((err) => {
+        if (!isAbortError(err)) {
+          setError(err instanceof Error ? err.message : 'Unable to load your profile right now.');
+        }
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoading(false);
+      });
+
+    return () => controller.abort();
   }, []);
 
   const togglePreferredCountry = (code: string) => {
@@ -164,21 +252,74 @@ export function CandidateProfilePage() {
     );
   };
 
-  const handleSave = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSaving(true);
+  const handleResumeUploadInProfile = async (file: File) => {
+    setUploadingResume(true);
     setError(null);
     setStatusMsg(null);
+    try {
+      const form = new FormData();
+      form.append('file', file);
+      const res = await apiRequest<typeof stagedResume>('/profiles/me/resume/extract', {
+        method: 'POST',
+        body: form,
+      });
+      setStagedResume(res);
+      setStatusMsg('Resume scanned. Review the extracted summary below and click Apply to Profile Draft if accurate.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not read that PDF file. Use a text-based PDF under 10 MB.');
+    } finally {
+      setUploadingResume(false);
+    }
+  };
+
+  const applyStagedResumeToForm = () => {
+    if (!stagedResume) return;
+    setSpecialization(stagedResume.specialization || specialization);
+    if (stagedResume.years_experience) setYearsExp(stagedResume.years_experience);
+    if (stagedResume.skills.length > 0) setSelectedSkills(stagedResume.skills);
+    const lp = stagedResume.language_proficiency || {};
+    if (lp.IELTS_overall) setIeltsOverall(String(lp.IELTS_overall));
+    if (lp.IELTS_listening) setIeltsListening(String(lp.IELTS_listening));
+    if (lp.IELTS_reading) setIeltsReading(String(lp.IELTS_reading));
+    if (lp.IELTS_writing) setIeltsWriting(String(lp.IELTS_writing));
+    if (lp.IELTS_speaking) setIeltsSpeaking(String(lp.IELTS_speaking));
+    if (lp.OET_grade) setOetGrade(String(lp.OET_grade));
+    if (lp.German_CEFR) setGermanCefr(String(lp.German_CEFR));
+    if (stagedResume.qualifications?.[0]?.degree_title) {
+      setDegreeTitle(stagedResume.qualifications[0].degree_title);
+    }
+    setStagedResume(null);
+    setStatusMsg('Extracted details loaded into your profile draft. Click Save Profile Changes below to confirm.');
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setError(null);
+    setStatusMsg(null);
+
+    // Collect complete IELTS components if Overall or any subscore is being recorded for ≥7.0 accuracy
+    const anyIelts = Boolean(ieltsOverall || ieltsListening || ieltsReading || ieltsWriting || ieltsSpeaking);
+    if (anyIelts && !(ieltsListening && ieltsReading && ieltsWriting && ieltsSpeaking)) {
+      setActiveGroup('language');
+      setError('Please enter all four IELTS component scores (Listening, Reading, Writing, Speaking) for accurate licensing checks.');
+      return;
+    }
+
+    setSaving(true);
     try {
       const langPayload: Record<string, string | number | null> = {
         German_CEFR: germanCefr,
       };
       if (ieltsOverall) langPayload.IELTS_overall = Number(ieltsOverall);
+      if (ieltsListening) langPayload.IELTS_listening = Number(ieltsListening);
+      if (ieltsReading) langPayload.IELTS_reading = Number(ieltsReading);
       if (ieltsWriting) langPayload.IELTS_writing = Number(ieltsWriting);
-      if (oetGrade.trim()) {
-        langPayload.OET_grade = oetGrade.trim().toUpperCase();
-        langPayload.OET_writing = oetGrade.trim().toUpperCase();
-      }
+      if (ieltsSpeaking) langPayload.IELTS_speaking = Number(ieltsSpeaking);
+      if (oetGrade.trim()) langPayload.OET_grade = oetGrade.trim().toUpperCase();
+      if (oetListening.trim()) langPayload.OET_listening = oetListening.trim().toUpperCase();
+      if (oetReading.trim()) langPayload.OET_reading = oetReading.trim().toUpperCase();
+      if (oetWriting.trim()) langPayload.OET_writing = oetWriting.trim().toUpperCase();
+      if (oetSpeaking.trim()) langPayload.OET_speaking = oetSpeaking.trim().toUpperCase();
 
       const existingQuals = profile?.qualifications || [];
       const updatedQuals =
@@ -226,12 +367,13 @@ export function CandidateProfilePage() {
           },
           skills: selectedSkills,
           qualifications: updatedQuals,
+          mark_resume_reviewed: true,
         }),
       });
       setProfile(updated);
-      setStatusMsg('Your profile has been saved. Job matches and country eligibility checks now reflect these details.');
+      setStatusMsg('Your profile has been saved. Job Match and Country Readiness now use these updated details.');
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to save your profile.');
+      setError(err instanceof Error ? err.message : 'Unable to save your profile right now.');
     } finally {
       setSaving(false);
     }
@@ -248,39 +390,72 @@ export function CandidateProfilePage() {
     }
   };
 
-  if (loading) return <LoadingState label="Loading your healthcare profile..." />;
+  if (loading) return <LoadingState label="Loading My Healthcare Profile..." />;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 cb-fade-in">
       <PageIntro
         title="My Healthcare Profile"
-        description="Keep your clinical role, nursing qualifications, language scores, and licensing status up to date."
-        nextStep="Update any details below, save your profile, or upload supporting documents in My Documents."
+        description="Manage your nursing background, 4-component language scores, skills, documents, and career goals one simple section at a time."
+        nextStep="Switch between sections below, then click Save Profile Changes whenever you finish."
         badge={profile?.is_synthetic ? <Badge tone="amber">Sample Profile</Badge> : undefined}
         actions={
           <Link to="/candidate/resume">
-            <Button variant="outline">
-              <FileSearch className="h-4 w-4" />
-              Import From My Resume
+            <Button variant="outline" size="sm">
+              <FileSearch className="h-4 w-4" aria-hidden="true" />
+              Guided Resume Upload
             </Button>
           </Link>
         }
       />
 
+      {/* Profile Overview Summary Strip */}
+      <Card className="bg-slate-50/70 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+        <div className="space-y-0.5 text-xs">
+          <p className="text-sm font-semibold text-[#0a1f3d]">{displayName} — {specialization}</p>
+          <p className="text-slate-600">
+            {yearsExp} yrs exp • {selectedSkills.length} clinical skills •{' '}
+            {formatIeltsSummary({
+              IELTS_overall: ieltsOverall,
+              IELTS_listening: ieltsListening,
+              IELTS_reading: ieltsReading,
+              IELTS_writing: ieltsWriting,
+              IELTS_speaking: ieltsSpeaking,
+              OET_grade: oetGrade,
+              German_CEFR: germanCefr,
+            })}
+          </p>
+        </div>
+        <Badge tone="slate">Self-Reported Until Authority Verified</Badge>
+      </Card>
+
       {error && <Alert tone="danger">{error}</Alert>}
       {statusMsg && <Alert tone="success">{statusMsg}</Alert>}
 
-      <Alert tone="info" title="Self-Reported Details vs. Official Verification">
-        Details you enter here power your personalized Job Match and eligibility preview, but remain self-reported until
-        reviewed in <Link to="/candidate/credentials" className="font-semibold underline">My Documents</Link>.
-      </Alert>
+      {/* Progressive Disclosure Category Switcher */}
+      <HorizontalPillBar label="Profile sections">
+        {PROFILE_GROUPS.map((grp) => (
+          <button
+            key={grp.id}
+            type="button"
+            aria-pressed={activeGroup === grp.id}
+            onClick={() => setActiveGroup(grp.id)}
+            className={`inline-flex min-h-10 items-center rounded-full border px-4 py-1.5 text-xs font-semibold cursor-pointer transition-colors ${
+              activeGroup === grp.id
+                ? 'border-[#0a1f3d] bg-[#0a1f3d] text-white'
+                : 'border-slate-200 bg-white text-slate-700 hover:border-teal-300 hover:bg-teal-50'
+            }`}
+          >
+            {grp.label}
+          </button>
+        ))}
+      </HorizontalPillBar>
 
-      <form onSubmit={handleSave} className="space-y-6">
-        <div className="grid gap-6 lg:grid-cols-12">
-          {/* Core Details */}
-          <Card className="lg:col-span-6 space-y-4">
-            <h2 className="text-lg font-semibold text-[#0a1f3d]">Role &amp; Clinical Background</h2>
-
+      <form onSubmit={handleSave} className="space-y-5">
+        {/* 1. Personal Information */}
+        {activeGroup === 'personal' && (
+          <Card className="space-y-4">
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Personal Information</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="prof-name" className="mb-1 block text-xs font-semibold text-slate-700">Full Name</label>
@@ -289,9 +464,10 @@ export function CandidateProfilePage() {
                   required
                   value={displayName}
                   onChange={(e) => setDisplayName(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
+
               <div>
                 <label htmlFor="prof-role" className="mb-1 block text-xs font-semibold text-slate-700">
                   Healthcare Role
@@ -300,16 +476,145 @@ export function CandidateProfilePage() {
                   id="prof-role"
                   value={profession}
                   onChange={(e) => setProfession(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="Registered Nurse">Registered Nurse (Supported)</option>
-                  <option value="Doctor" disabled>Doctor (Planned Expansion)</option>
-                  <option value="Pharmacist" disabled>Pharmacist (Planned Expansion)</option>
-                  <option value="Physiotherapist" disabled>Physiotherapist (Planned Expansion)</option>
+                  <option value="Registered Nurse">Registered Nurse (Validated Coverage)</option>
+                  <option value="Doctor" disabled>Doctor — Planned Expansion</option>
+                  <option value="Pharmacist" disabled>Pharmacist — Planned Expansion</option>
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="prof-nat" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Home Country / Citizenship
+                </label>
+                <select
+                  id="prof-nat"
+                  value={nationalityIso}
+                  onChange={(e) => setNationalityIso(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {COUNTRY_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.code}>{c.label}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label htmlFor="prof-cur" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Current Country of Practice
+                </label>
+                <select
+                  id="prof-cur"
+                  value={currentCountryIso}
+                  onChange={(e) => setCurrentCountryIso(e.target.value)}
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                >
+                  {COUNTRY_OPTIONS.map((c) => (
+                    <option key={c.code} value={c.code}>{c.label}</option>
+                  ))}
                 </select>
               </div>
             </div>
+          </Card>
+        )}
 
+        {/* 2. Language Qualifications & Self-Reported Exams */}
+        {activeGroup === 'language' && (
+          <Card className="space-y-5">
+            <div>
+              <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Language Qualifications</h2>
+              <p className="text-xs text-slate-600 mt-0.5">
+                For UK NMC validation, all four Academic IELTS bands must be recorded (Listening, Reading, Speaking ≥ 7.0 and Writing ≥ 6.5) or OET B L/R/S with C+ Writing.
+              </p>
+            </div>
+
+            <div className="space-y-3 rounded-xl border border-slate-200 bg-slate-50/70 p-4">
+              <p className="text-xs font-semibold text-[#0a1f3d]">Academic IELTS (All 4 Components + Overall)</p>
+              <div className="grid gap-3 grid-cols-2 sm:grid-cols-5">
+                {[
+                  { id: 'prof-ielts-ov', label: 'Overall', val: ieltsOverall, set: setIeltsOverall, placeholder: '7.0' },
+                  { id: 'prof-ielts-l', label: 'Listening (≥7.0)', val: ieltsListening, set: setIeltsListening, placeholder: '7.0' },
+                  { id: 'prof-ielts-r', label: 'Reading (≥7.0)', val: ieltsReading, set: setIeltsReading, placeholder: '7.0' },
+                  { id: 'prof-ielts-w', label: 'Writing (≥6.5)', val: ieltsWriting, set: setIeltsWriting, placeholder: '6.5' },
+                  { id: 'prof-ielts-s', label: 'Speaking (≥7.0)', val: ieltsSpeaking, set: setIeltsSpeaking, placeholder: '7.0' },
+                ].map((f) => (
+                  <div key={f.id}>
+                    <label htmlFor={f.id} className="mb-1 block text-[11px] font-semibold text-slate-700">
+                      {f.label}
+                    </label>
+                    <input
+                      id={f.id}
+                      type="number"
+                      step="0.5"
+                      min={0}
+                      max={9}
+                      placeholder={f.placeholder}
+                      value={f.val}
+                      onChange={(e) => f.set(e.target.value)}
+                      className="w-full rounded-xl border border-slate-300 bg-white px-2.5 py-2 text-sm tabular-nums"
+                    />
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <DisclosureSection summary="Alternative English (OET Nursing) & German Language (CEFR)">
+              <div className="grid gap-3 sm:grid-cols-3 pt-1">
+                <div>
+                  <label htmlFor="prof-oet" className="mb-1 block text-xs font-semibold text-slate-700">OET Overall Grade</label>
+                  <select
+                    id="prof-oet"
+                    value={oetGrade}
+                    onChange={(e) => setOetGrade(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">None</option>
+                    <option value="A">Grade A</option>
+                    <option value="B">Grade B</option>
+                    <option value="C+">Grade C+</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="prof-oet-w" className="mb-1 block text-xs font-semibold text-slate-700">OET Writing</label>
+                  <select
+                    id="prof-oet-w"
+                    value={oetWriting}
+                    onChange={(e) => setOetWriting(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="">Same / Not recorded</option>
+                    <option value="A">Grade A</option>
+                    <option value="B">Grade B</option>
+                    <option value="C+">Grade C+</option>
+                    <option value="C">Grade C</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="prof-de" className="mb-1 block text-xs font-semibold text-slate-700">German Level (CEFR)</label>
+                  <select
+                    id="prof-de"
+                    value={germanCefr}
+                    onChange={(e) => setGermanCefr(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-xs"
+                  >
+                    <option value="None">None</option>
+                    <option value="A1">A1</option>
+                    <option value="A2">A2</option>
+                    <option value="B1">B1</option>
+                    <option value="B2">B2 (Required for Germany)</option>
+                    <option value="C1">C1</option>
+                  </select>
+                </div>
+              </div>
+            </DisclosureSection>
+          </Card>
+        )}
+
+        {/* 3. Education & Work Experience */}
+        {activeGroup === 'education' && (
+          <Card className="space-y-4">
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Education &amp; Clinical Experience</h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
                 <label htmlFor="prof-spec" className="mb-1 block text-xs font-semibold text-slate-700">Clinical Specialisation</label>
@@ -317,7 +622,7 @@ export function CandidateProfilePage() {
                   id="prof-spec"
                   value={specialization}
                   onChange={(e) => setSpecialization(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
                   {NURSING_SPECIALTIES.map((sp) => (
                     <option key={sp} value={sp}>{sp}</option>
@@ -325,154 +630,210 @@ export function CandidateProfilePage() {
                 </select>
               </div>
               <div>
-                <label htmlFor="prof-exp" className="mb-1 block text-xs font-semibold text-slate-700">Years of Experience</label>
+                <label htmlFor="prof-yrs" className="mb-1 block text-xs font-semibold text-slate-700">Total Years of Clinical Experience</label>
                 <input
-                  id="prof-exp"
+                  id="prof-yrs"
                   type="number"
                   step="0.5"
                   min={0}
-                  max={60}
+                  max={50}
                   value={yearsExp}
                   onChange={(e) => setYearsExp(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
               </div>
-            </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="prof-deg" className="mb-1 block text-xs font-semibold text-slate-700">Primary Qualification</label>
+                <label htmlFor="prof-deg" className="mb-1 block text-xs font-semibold text-slate-700">Nursing Qualification / Degree</label>
                 <input
                   id="prof-deg"
                   value={degreeTitle}
                   onChange={(e) => setDegreeTitle(e.target.value)}
-                  placeholder="e.g. BSc Nursing (4-Year)"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  placeholder="e.g. BSc Nursing (4-Year) or GNM Diploma"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
               <div>
-                <label htmlFor="prof-inst" className="mb-1 block text-xs font-semibold text-slate-700">University / Nursing School</label>
+                <label htmlFor="prof-inst" className="mb-1 block text-xs font-semibold text-slate-700">University / College</label>
                 <input
                   id="prof-inst"
                   value={degreeInstitution}
                   onChange={(e) => setDegreeInstitution(e.target.value)}
                   placeholder="e.g. College of Nursing"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
             </div>
-
-            <div className="grid gap-4 sm:grid-cols-2">
-              <div>
-                <label htmlFor="prof-nat" className="mb-1 block text-xs font-semibold text-slate-700">Country of Origin / Nationality</label>
-                <select
-                  id="prof-nat"
-                  value={nationalityIso}
-                  onChange={(e) => setNationalityIso(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {COUNTRY_OPTIONS.map((c) => (
-                    <option key={c.code} value={c.code}>{c.label}</option>
-                  ))}
-                </select>
-              </div>
-              <div>
-                <label htmlFor="prof-curr" className="mb-1 block text-xs font-semibold text-slate-700">Current Country</label>
-                <select
-                  id="prof-curr"
-                  value={currentCountryIso}
-                  onChange={(e) => setCurrentCountryIso(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  {COUNTRY_OPTIONS.map((c) => (
-                    <option key={c.code} value={c.code}>{c.label}</option>
-                  ))}
-                </select>
-              </div>
-            </div>
-
             <div>
-              <label htmlFor="prof-summary" className="mb-1 block text-xs font-semibold text-slate-700">Professional Summary</label>
+              <label htmlFor="prof-sum" className="mb-1 block text-xs font-semibold text-slate-700">Professional Summary</label>
               <textarea
-                id="prof-summary"
+                id="prof-sum"
                 rows={3}
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                placeholder="Summarize your ward experience, core clinical procedures, and career goals..."
-                className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                placeholder="Briefly summarize your clinical ward background and career goals..."
+                className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
           </Card>
+        )}
 
-          {/* Languages, Budget, Licensing */}
-          <Card className="lg:col-span-6 space-y-4">
-            <h2 className="text-lg font-semibold text-[#0a1f3d]">Languages, Exams &amp; Planning Goals</h2>
+        {/* 4. Clinical Skills */}
+        {activeGroup === 'skills' && (
+          <Card className="space-y-3">
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Clinical Skills ({selectedSkills.length} selected)</h2>
+            <p className="text-xs text-slate-600">Tap any skill below to add or remove it from your matching profile.</p>
+            <div className="flex flex-wrap gap-2">
+              {skillCatalog.map((sk) => {
+                const active = selectedSkills.includes(sk.name);
+                return (
+                  <button
+                    key={sk.id}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => toggleSkill(sk.name)}
+                    className={`min-h-10 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                      active ? 'border-teal-700 bg-teal-50 text-teal-950' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                    }`}
+                  >
+                    {active ? '✓ ' : '+ '}
+                    {sk.name}
+                  </button>
+                );
+              })}
+            </div>
+          </Card>
+        )}
 
-            <div className="grid gap-3 sm:grid-cols-2">
+        {/* 5. Inline Resume Auto-Fill with Explicit Confirmation */}
+        {activeGroup === 'resume' && (
+          <Card className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <label htmlFor="prof-ielts" className="mb-1 block text-xs font-semibold text-slate-700">IELTS Overall Score</label>
-                <input
-                  id="prof-ielts"
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={9}
-                  value={ieltsOverall}
-                  onChange={(e) => setIeltsOverall(e.target.value)}
-                  placeholder="e.g. 6.5 or 7.0"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
+                <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Upload PDF Resume to Pre-Fill Profile</h2>
+                <p className="text-xs text-slate-600">
+                  Nothing overwrites your saved profile until you review the extracted summary and save.
+                </p>
               </div>
-              <div>
-                <label htmlFor="prof-ielts-w" className="mb-1 block text-xs font-semibold text-slate-700">IELTS Writing Score</label>
-                <input
-                  id="prof-ielts-w"
-                  type="number"
-                  step="0.5"
-                  min={0}
-                  max={9}
-                  value={ieltsWriting}
-                  onChange={(e) => setIeltsWriting(e.target.value)}
-                  placeholder="e.g. 6.0 or 6.5"
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                />
-              </div>
-              <div>
-                <label htmlFor="prof-oet" className="mb-1 block text-xs font-semibold text-slate-700">OET Nursing Grade</label>
-                <select
-                  id="prof-oet"
-                  value={oetGrade}
-                  onChange={(e) => setOetGrade(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="">Not taken</option>
-                  <option value="A">Grade A</option>
-                  <option value="B">Grade B</option>
-                  <option value="C+">Grade C+</option>
-                  <option value="C">Grade C</option>
-                </select>
-              </div>
-              <div>
-                <label htmlFor="prof-de" className="mb-1 block text-xs font-semibold text-slate-700">German Proficiency</label>
-                <select
-                  id="prof-de"
-                  value={germanCefr}
-                  onChange={(e) => setGermanCefr(e.target.value)}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
-                >
-                  <option value="None">None</option>
-                  <option value="A1">A1 Beginner</option>
-                  <option value="A2">A2 Elementary</option>
-                  <option value="B1">B1 Intermediate</option>
-                  <option value="B2">B2 Upper Intermediate</option>
-                  <option value="C1">C1 Advanced</option>
-                </select>
-              </div>
+              <Link to="/candidate/resume" className="text-xs font-semibold text-teal-800 hover:underline">
+                Open Full Resume Wizard →
+              </Link>
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2">
+            <label
+              htmlFor="prof-resume-file"
+              className="flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-teal-600/40 bg-teal-50/40 p-6 text-center hover:bg-teal-50"
+            >
+              <Upload className="h-6 w-6 text-teal-700" aria-hidden="true" />
+              <span className="text-sm font-semibold text-[#0a1f3d]">
+                {uploadingResume ? 'Reading resume PDF...' : 'Choose a PDF resume (text-based PDF under 10 MB)'}
+              </span>
+              <input
+                id="prof-resume-file"
+                type="file"
+                accept=".pdf,application/pdf"
+                disabled={uploadingResume}
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  if (f) void handleResumeUploadInProfile(f);
+                }}
+                className="visually-hidden"
+              />
+            </label>
+
+            {stagedResume && (
+              <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-xs">
+                <p className="font-semibold text-amber-950">Review Extracted Details Before Applying</p>
+                <p className="text-slate-700">
+                  Specialisation: <strong>{stagedResume.specialization}</strong> • Experience:{' '}
+                  <strong>{stagedResume.years_experience} yrs</strong> • Skills:{' '}
+                  <strong>{stagedResume.skills.slice(0, 6).join(', ')}</strong>
+                </p>
+                <div className="flex flex-wrap gap-2">
+                  <Button variant="secondary" size="sm" onClick={applyStagedResumeToForm}>
+                    Apply Reviewed Details to Draft
+                  </Button>
+                  <Button variant="ghost" size="sm" onClick={() => setStagedResume(null)}>
+                    Dismiss
+                  </Button>
+                </div>
+              </div>
+            )}
+          </Card>
+        )}
+
+        {/* 6. Documents & Self-Reported Licensing Declarations */}
+        {activeGroup === 'documents' && (
+          <Card className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <label htmlFor="prof-budget" className="mb-1 block text-xs font-semibold text-slate-700">Available Licensing Budget (USD)</label>
+                <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">
+                  Professional Documents &amp; Declarations
+                </h2>
+                <p className="text-xs text-slate-600">
+                  Self-reported registrations below help calculate readiness but are not officially verified until confirmed by an authority.
+                </p>
+              </div>
+              <Link to="/candidate/credentials">
+                <Button variant="outline" size="sm">
+                  <FolderCheck className="h-4 w-4" aria-hidden="true" />
+                  Manage Documents ({credentials.length})
+                </Button>
+              </Link>
+            </div>
+
+            {credentials.length > 0 && (
+              <div className="space-y-1.5 rounded-xl bg-slate-50 p-3 text-xs">
+                <p className="font-semibold text-[#0a1f3d]">Uploaded Files</p>
+                {credentials.map((c) => (
+                  <div key={c.id} className="flex items-center justify-between gap-2 py-1">
+                    <span>{c.title} ({c.credential_type})</span>
+                    <Badge tone={c.status === 'verified' ? 'emerald' : 'amber'}>{c.status}</Badge>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+              {[
+                { label: 'Active Home Nursing License', checked: homeLicense, set: setHomeLicense },
+                { label: 'Certificate of Good Standing (CGS)', checked: goodStanding, set: setGoodStanding },
+                { label: 'UK CBT Exam Passed', checked: ukCbt, set: setUkCbt },
+                { label: 'UK Practical OSCE Passed', checked: ukOsce, set: setUkOsce },
+                { label: 'Full UK NMC PIN Held', checked: nmcPin, set: setNmcPin, tip: HEALTHCARE_GLOSSARY.nmcPin },
+                { label: 'UAE DataFlow PSV Cleared', checked: dataflowPsv, set: setDataflowPsv, tip: HEALTHCARE_GLOSSARY.dataflow },
+                { label: 'UAE Prometric CBT Passed', checked: uaePrometric, set: setUaePrometric },
+                { label: 'Dubai DHA Eligibility Held', checked: dhaLic, set: setDhaLic },
+                { label: 'Full German Recognition Held', checked: deAnnerkennung, set: setDeAnerkennung, tip: HEALTHCARE_GLOSSARY.anerkennung },
+              ].map((item) => (
+                <label
+                  key={item.label}
+                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
+                    item.checked ? 'border-teal-300 bg-teal-50/70 font-medium text-teal-950' : 'border-slate-200 bg-white'
+                  }`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={item.checked}
+                    onChange={(e) => item.set(e.target.checked)}
+                    className="accent-teal-700"
+                  />
+                  <span className="flex-1">{item.label}</span>
+                  {item.tip && <HelpTip label={item.tip.term} text={item.tip.explanation} />}
+                </label>
+              ))}
+            </div>
+          </Card>
+        )}
+
+        {/* 7. Career Preferences & Account Privacy */}
+        {activeGroup === 'preferences' && (
+          <Card className="space-y-4">
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Career Preferences &amp; Privacy</h2>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div>
+                <label htmlFor="prof-budget" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Planning Budget (USD)
+                </label>
                 <input
                   id="prof-budget"
                   type="number"
@@ -480,25 +841,27 @@ export function CandidateProfilePage() {
                   step={100}
                   value={budgetUsd}
                   onChange={(e) => setBudgetUsd(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="prof-weeks" className="mb-1 block text-xs font-semibold text-slate-700">Preparation Time Horizon (Weeks)</label>
+                <label htmlFor="prof-weeks" className="mb-1 block text-xs font-semibold text-slate-700">
+                  Target Preparation Time (Weeks)
+                </label>
                 <input
                   id="prof-weeks"
                   type="number"
                   min={1}
-                  max={260}
+                  max={200}
                   value={availableWeeks}
                   onChange={(e) => setAvailableWeeks(Number(e.target.value))}
-                  className="w-full rounded-lg border border-slate-300 px-3 py-2 text-sm"
+                  className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
               </div>
             </div>
 
-            <div>
-              <p className="mb-1.5 text-xs font-semibold text-slate-700">Preferred Target Countries</p>
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-slate-700">Preferred Destination Countries</p>
               <div className="flex flex-wrap gap-2">
                 {[
                   { code: 'UK', label: 'United Kingdom' },
@@ -510,9 +873,10 @@ export function CandidateProfilePage() {
                     <button
                       key={c.code}
                       type="button"
+                      aria-pressed={active}
                       onClick={() => togglePreferredCountry(c.code)}
-                      className={`rounded-full border px-3 py-1 text-xs font-medium cursor-pointer ${
-                        active ? 'border-teal-700 bg-teal-50 text-teal-900' : 'border-slate-300 text-slate-600'
+                      className={`min-h-10 rounded-full border px-4 py-1.5 text-xs font-medium cursor-pointer ${
+                        active ? 'border-[#0a1f3d] bg-[#0a1f3d] text-white' : 'border-slate-300 bg-white text-slate-700'
                       }`}
                     >
                       {active ? '✓ ' : '+ '}
@@ -523,97 +887,39 @@ export function CandidateProfilePage() {
               </div>
             </div>
 
-            <div className="space-y-2 border-t border-slate-200 pt-3">
-              <div className="flex items-center gap-1.5">
-                <p className="text-xs font-semibold text-slate-700">Current Licensing &amp; Exam Milestones</p>
-                <HelpTip label={HEALTHCARE_GLOSSARY.cbtOsce.term} text={HEALTHCARE_GLOSSARY.cbtOsce.explanation} />
+            {!user?.is_demo && (
+              <div className="border-t border-slate-200 pt-4">
+                <Button variant="ghost" size="sm" className="text-rose-700 hover:bg-rose-50" onClick={() => setDeleteOpen(true)}>
+                  <Trash2 className="h-4 w-4" aria-hidden="true" />
+                  Delete My Account
+                </Button>
               </div>
-              <div className="grid grid-cols-1 gap-2 text-xs sm:grid-cols-2">
-                {[
-                  { checked: homeLicense, set: setHomeLicense, label: 'Active Home Nursing License' },
-                  { checked: goodStanding, set: setGoodStanding, label: 'Certificate of Good Standing' },
-                  { checked: ukCbt, set: setUkCbt, label: 'Passed UK CBT Exam' },
-                  { checked: ukOsce, set: setUkOsce, label: 'Passed UK OSCE Practical' },
-                  { checked: nmcPin, set: setNmcPin, label: 'Active UK NMC PIN' },
-                  { checked: dataflowPsv, set: setDataflowPsv, label: 'UAE DataFlow Verification Completed' },
-                  { checked: uaePrometric, set: setUaePrometric, label: 'Passed UAE Licensing Exam' },
-                  { checked: dhaLic, set: setDhaLic, label: 'Dubai DHA Eligibility / License' },
-                  { checked: deAnnerkennung, set: setDeAnerkennung, label: 'Full German Nursing Recognition' },
-                ].map((item) => (
-                  <label key={item.label} className="flex items-center gap-2 rounded-lg border border-slate-200 px-2.5 py-2 cursor-pointer hover:bg-slate-50">
-                    <input
-                      type="checkbox"
-                      checked={item.checked}
-                      onChange={(e) => item.set(e.target.checked)}
-                      className="accent-teal-700"
-                    />
-                    <span>{item.label}</span>
-                  </label>
-                ))}
-              </div>
-            </div>
+            )}
           </Card>
-        </div>
+        )}
 
-        {/* Clinical Skills */}
-        <Card className="space-y-3">
-          <div className="flex items-center justify-between">
-            <div>
-              <h2 className="text-lg font-semibold text-[#0a1f3d]">Clinical Skills ({selectedSkills.length} selected)</h2>
-              <p className="text-xs text-slate-600">Select all clinical skills you practice regularly to improve your job matches.</p>
-            </div>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            {skillCatalog.map((sk) => {
-              const active = selectedSkills.includes(sk.name);
-              return (
-                <button
-                  key={sk.id}
-                  type="button"
-                  onClick={() => toggleSkill(sk.name)}
-                  className={`rounded-full border px-3 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                    active ? 'border-teal-700 bg-teal-50 text-teal-950' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                  }`}
-                >
-                  {active ? '✓ ' : '+ '}
-                  {sk.name}
-                </button>
-              );
-            })}
-          </div>
-        </Card>
-
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap gap-3">
-            <Button type="submit" variant="secondary" size="lg" disabled={saving}>
-              <Save className="h-4 w-4" />
-              {saving ? 'Saving Profile...' : 'Save Profile Changes'}
+        <div className="flex flex-wrap items-center gap-3">
+          <Button type="submit" variant="secondary" size="lg" disabled={saving}>
+            <Save className="h-4 w-4" aria-hidden="true" />
+            {saving ? 'Saving Profile...' : 'Save Profile Changes'}
+          </Button>
+          <Link to="/candidate/career-plan">
+            <Button variant="outline" size="lg">
+              View My Career Plan <ArrowRight className="h-4 w-4" aria-hidden="true" />
             </Button>
-            <Link to="/candidate/jobs">
-              <Button variant="outline" size="lg">
-                Find Matching Jobs <ArrowRight className="h-4 w-4" />
-              </Button>
-            </Link>
-          </div>
-
-          {!user?.is_demo && (
-            <Button variant="ghost" size="sm" className="text-rose-700 hover:bg-rose-50" onClick={() => setDeleteOpen(true)}>
-              <Trash2 className="h-4 w-4" />
-              Delete My Account
-            </Button>
-          )}
+          </Link>
         </div>
       </form>
 
       <ModalDialog open={deleteOpen} onClose={() => setDeleteOpen(false)} title="Delete Your CareBridge Account">
         <div className="space-y-4 text-sm text-slate-700">
           <p>
-            This will permanently remove your account, profile details, and uploaded documents. This action cannot be undone.
+            This will permanently delete your account, saved jobs, applications, and uploaded documents. This action cannot be undone.
           </p>
           <div className="flex justify-end gap-2">
             <Button variant="outline" onClick={() => setDeleteOpen(false)}>Cancel</Button>
             <Button variant="danger" onClick={handleDeleteAccount}>
-              <CheckCircle2 className="h-4 w-4" />
+              <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
               Confirm Permanent Deletion
             </Button>
           </div>

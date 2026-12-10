@@ -63,6 +63,9 @@ def run_workforce_simulation(db: Session, payload: WorkforceSimulationRequest) -
             if payload.assume_language_training:
                 if payload.target_country_code == "UK":
                     lang["IELTS_overall"] = max(float(lang.get("IELTS_overall") or 0), 7.0)
+                    lang["IELTS_listening"] = max(float(lang.get("IELTS_listening") or 0), 7.0)
+                    lang["IELTS_reading"] = max(float(lang.get("IELTS_reading") or 0), 7.0)
+                    lang["IELTS_speaking"] = max(float(lang.get("IELTS_speaking") or 0), 7.0)
                     lang["IELTS_writing"] = max(float(lang.get("IELTS_writing") or 0), 6.5)
                 elif payload.target_country_code == "DE":
                     lang["German_CEFR"] = "B2"

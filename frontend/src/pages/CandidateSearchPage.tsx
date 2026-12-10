@@ -177,6 +177,7 @@ export function CandidateSearchPage() {
                       <HelpTip label={HEALTHCARE_GLOSSARY.jobMatch.term} text={HEALTHCARE_GLOSSARY.jobMatch.explanation} />
                     </span>
                     <Badge tone={eligInfo.tone}>{eligInfo.label}</Badge>
+                    <Badge tone="slate">Credentials: Authority Check Required</Badge>
                   </div>
                 </div>
 

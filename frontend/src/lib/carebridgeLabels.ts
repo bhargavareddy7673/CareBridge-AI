@@ -25,6 +25,23 @@ export function cleanOrganizationName(rawName: string): string {
     .trim();
 }
 
+/** Remove internal synthetic markers and regulatory codes from job descriptions. */
+export function cleanJobDescription(rawDesc: string): string {
+  return (rawDesc || '')
+    .replace(/Synthetic healthcare vacancy\s*#\d+\s+for\s+/gi, 'Sample healthcare role at ')
+    .replace(/\s*\(Synthetic Demo\)\s*/gi, ' ')
+    .replace(/\s*\(Synthetic Unverified\)\s*/gi, ' ')
+    .replace(/\s*\(Synthetic\)\s*/gi, ' ')
+    .replace(/\((UK-NMC)\)/gi, '(United Kingdom)')
+    .replace(/\((DE-FED)\)/gi, '(Germany)')
+    .replace(/\((AE-DHA)\)/gi, '(Dubai, UAE)')
+    .replace(/\((AE-DOH)\)/gi, '(Abu Dhabi, UAE)')
+    .replace(/\((AE-MOHAP)\)/gi, '(Northern Emirates, UAE)')
+    .replace(/\((AE-SHA)\)/gi, '(Sharjah, UAE)')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+}
+
 export function formatJurisdictionLabel(code: string | null | undefined, fallbackName?: string): string {
   const map: Record<string, string> = {
     'UK-NMC': 'United Kingdom',
@@ -150,9 +167,30 @@ export function formatPathwayName(routeName: string): string {
 
 export function formatPathwayTag(tag: string): string {
   return tag
-    .replace('Lowest Estimated Cost (Dijkstra)', 'Lowest Estimated Cost')
-    .replace('Shortest Preparation Time (Dijkstra)', 'Shortest Estimated Preparation Time')
-    .replace('Balanced Pareto Recommendation', 'Balanced Career Plan');
+    .replace('Lowest Estimated Cost (Dijkstra)', 'Save Money')
+    .replace('Shortest Preparation Time (Dijkstra)', 'Save Time')
+    .replace('Balanced Pareto Recommendation', 'Balanced Plan');
+}
+
+export function formatIeltsSummary(lang: Record<string, unknown> | null | undefined): string {
+  if (!lang) return 'Not recorded';
+  const parts: string[] = [];
+  if (lang.IELTS_overall) {
+    const subs = [
+      lang.IELTS_listening ? `L ${lang.IELTS_listening}` : '',
+      lang.IELTS_reading ? `R ${lang.IELTS_reading}` : '',
+      lang.IELTS_writing ? `W ${lang.IELTS_writing}` : '',
+      lang.IELTS_speaking ? `S ${lang.IELTS_speaking}` : '',
+    ].filter(Boolean);
+    parts.push(`IELTS ${lang.IELTS_overall}${subs.length ? ` (${subs.join(', ')})` : ''}`);
+  }
+  if (lang.OET_grade) {
+    parts.push(`OET Grade ${lang.OET_grade}`);
+  }
+  if (lang.German_CEFR && lang.German_CEFR !== 'None') {
+    parts.push(`German ${lang.German_CEFR}`);
+  }
+  return parts.length ? parts.join(' • ') : 'Not recorded';
 }
 
 export function formatPathwayExplanation(explanation: string): string {

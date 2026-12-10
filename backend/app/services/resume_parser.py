@@ -207,14 +207,32 @@ def parse_resume_text(raw_text: str) -> Dict[str, Any]:
         if re.search(cert_pat, lower):
             certifications.append(cert_label)
 
-    # 7. Language Proficiency
+    # 7. Language Proficiency (including individual IELTS & OET components when stated)
     language_proficiency: Dict[str, Any] = {}
     ielts_match = re.search(r"ielts[^\d]{0,25}(\d\.\d|\d)", lower)
     if ielts_match:
         language_proficiency["IELTS_overall"] = float(ielts_match.group(1))
+        for comp_name, comp_key in [
+            ("listening", "IELTS_listening"),
+            ("reading", "IELTS_reading"),
+            ("speaking", "IELTS_speaking"),
+            ("writing", "IELTS_writing"),
+        ]:
+            m_comp = re.search(rf"\b{comp_name}\b[^\d]{{0,12}}(\d\.\d|\d)", lower)
+            if m_comp:
+                language_proficiency[comp_key] = float(m_comp.group(1))
     oet_match = re.search(r"oet[^\w]{0,20}(grade\s*[abc]\+?|b\b|c\+|a\b)", lower)
     if oet_match:
         language_proficiency["OET_grade"] = oet_match.group(1).upper().replace("GRADE", "").strip()
+        for comp_name, comp_key in [
+            ("listening", "OET_listening"),
+            ("reading", "OET_reading"),
+            ("speaking", "OET_speaking"),
+            ("writing", "OET_writing"),
+        ]:
+            m_comp = re.search(rf"\b{comp_name}\b[^\w]{{0,10}}(grade\s*)?([abc]\+?)\b", lower)
+            if m_comp:
+                language_proficiency[comp_key] = m_comp.group(2).upper().strip()
     german_match = re.search(r"(?:german|deutsch|goethe|telc)[^\w]{0,25}(a1|a2|b1|b2|c1|c2)", lower)
     if german_match:
         language_proficiency["German_CEFR"] = german_match.group(1).upper()

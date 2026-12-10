@@ -211,3 +211,177 @@ def test_job_filters_and_saved_jobs_persistence(client):
     del_res = client.delete(f"/api/v1/jobs/{job_id}/save", headers=headers)
     assert del_res.status_code == 200
     assert del_res.json()["saved"] is False
+
+
+def test_complete_ielts_component_validation_and_job_sorting(client, tmp_path):
+    from app.services.eligibility_engine import evaluate_jurisdiction_eligibility
+
+    # Rejects overall >= 7.0 + writing >= 6.5 when Reading or Listening < 7.0
+    bad_reading = {
+        "years_experience": 4.0,
+        "qualifications": [{"degree_title": "BSc Nursing", "duration_years": 4.0}],
+        "language_proficiency": {
+            "IELTS_overall": 7.5,
+            "IELTS_listening": 7.5,
+            "IELTS_reading": 6.5,
+            "IELTS_speaking": 7.5,
+            "IELTS_writing": 7.0,
+        },
+        "exam_status": {"UK_CBT": True, "UK_OSCE": True},
+        "registration_status": {"home_active_license": True, "good_standing": True, "NMC_eval": True, "NMC": False},
+    }
+    res_fail = evaluate_jurisdiction_eligibility(bad_reading, "UK", "UK-NMC")
+    assert res_fail["eligibility_status"] != "ELIGIBLE"
+    assert any(m["code"] == "UK_ENGLISH" and "Reading 6.5" in m["label"] for m in res_fail["missing_requirements"])
+
+    # Accepts when all 4 bands meet NMC thresholds
+    all_met = dict(bad_reading)
+    all_met["language_proficiency"] = {
+        "IELTS_overall": 7.0,
+        "IELTS_listening": 7.0,
+        "IELTS_reading": 7.0,
+        "IELTS_speaking": 7.0,
+        "IELTS_writing": 6.5,
+    }
+    all_met["registration_status"] = {**bad_reading["registration_status"], "NMC": True}
+    res_ok = evaluate_jurisdiction_eligibility(all_met, "UK", "UK-NMC")
+    assert res_ok["eligibility_status"] == "ELIGIBLE"
+
+    # Resume parser extracts individual IELTS components from sample resume PDF
+    token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    headers = {"Authorization": f"Bearer {token}"}
+    paths = generate_synthetic_sample_resumes(tmp_path)
+    ex = client.post(
+        "/api/v1/profiles/me/resume/extract",
+        headers=headers,
+        files={"file": ("ananya.pdf", paths[0].read_bytes(), "application/pdf")},
+    ).json()
+    assert ex["language_proficiency"].get("IELTS_reading") == 7.0
+    assert ex["language_proficiency"].get("IELTS_writing") == 6.0
+
+    # Job sorting works cleanly
+    sorted_exp = client.get("/api/v1/jobs/matched?sort_by=experience_asc&limit=10", headers=headers).json()["results"]
+    exps = [j["min_experience_years"] for j in sorted_exp]
+    assert exps == sorted(exps)
+
+
+def test_intelligent_job_search_synonyms_typos_suggestions_and_guardrails(client):
+    emp_uk_token = _login(client, "recruiter@nhs-royaldemo.uk.example", "DemoEmployer2026!")
+    for spec, title, desc, skill in [
+        (
+            "Emergency & Trauma Nursing",
+            "Registered Nurse — Emergency & Trauma",
+            "UK emergency ward nurse providing urgent triage assessment and trauma stabilization.",
+            "Emergency & Triage Assessment",
+        ),
+        (
+            "Pediatric & Neonatal Nursing",
+            "Registered Nurse — Pediatric & Neonatal",
+            "Child and neonatal ward nurse holding pediatric life support certification.",
+            "Pediatric Advanced Life Support (PALS)",
+        ),
+        (
+            "Perioperative Nursing",
+            "Registered Nurse — Perioperative",
+            "Operating theatre surgical nurse supporting anaesthetic and scrub recovery workflows.",
+            "Perioperative & Surgical Assistance",
+        ),
+    ]:
+        created = client.post(
+            "/api/v1/jobs",
+            headers={"Authorization": f"Bearer {emp_uk_token}"},
+            json={
+                "title": title,
+                "country_iso": "UK",
+                "jurisdiction_code": "UK-NMC",
+                "specialty": spec,
+                "description": desc,
+                "min_experience_years": 1.0,
+                "required_language": "IELTS 7.0",
+                "required_license": "UK NMC PIN",
+                "salary_range": "GBP 32,000 - GBP 39,000 / year",
+                "visa_sponsorship": True,
+                "desired_skills": [skill],
+            },
+        )
+        assert created.status_code == 201
+
+    token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    headers = {"Authorization": f"Bearer {token}"}
+
+    # 1. Dynamic grouped autocomplete on empty focus
+    sugg_empty = client.get("/api/v1/jobs/search-suggestions", headers=headers)
+    assert sugg_empty.status_code == 200
+    s_body = sugg_empty.json()
+    for group_key in ("job_titles", "specialties", "facilities", "locations", "skills"):
+        assert len(s_body["groups"][group_key]) > 0
+    assert s_body["supported_roles"][0]["value"] == "Registered Nurse"
+    assert s_body["supported_roles"][0]["open_count"] > 0
+
+    # Abbreviation suggestion ("ER" -> Emergency & Trauma, not random substring words)
+    sugg_er = client.get("/api/v1/jobs/search-suggestions?q=ER", headers=headers).json()
+    assert any("Emergency" in item["value"] for item in sugg_er["groups"]["specialties"])
+
+    # Unsupported role detection inside suggestions
+    sugg_doc = client.get("/api/v1/jobs/search-suggestions?q=Doctor", headers=headers).json()
+    assert sugg_doc["unsupported_role_detected"] == "Doctor"
+    assert sugg_doc["groups"]["job_titles"] == []
+
+    # 2. Synonym, UK/US spelling, abbreviation, and semantic search
+    icu_res = client.get("/api/v1/jobs/matched?search=ICU&include_flagged=false", headers=headers).json()
+    crit_res = client.get("/api/v1/jobs/matched?search=Critical%20Care&include_flagged=false", headers=headers).json()
+    assert icu_res["total_evaluated"] > 0 and crit_res["total_evaluated"] > 0
+    assert icu_res["results"][0]["specialty"] == "Critical Care & ICU Nursing"
+
+    er_res = client.get("/api/v1/jobs/matched?search=ER&include_flagged=false", headers=headers).json()
+    assert er_res["total_evaluated"] > 0
+    assert all("Emergency" in j["specialty"] for j in er_res["results"])
+
+    rn_res = client.get("/api/v1/jobs/matched?search=RN&include_flagged=false", headers=headers).json()
+    assert rn_res["total_evaluated"] == s_body["supported_roles"][0]["open_count"]
+
+    ped_us = client.get("/api/v1/jobs/matched?search=Pediatric&include_flagged=false", headers=headers).json()
+    ped_uk = client.get("/api/v1/jobs/matched?search=Paediatric&include_flagged=false", headers=headers).json()
+    assert ped_us["total_evaluated"] > 0
+    assert ped_us["total_evaluated"] == ped_uk["total_evaluated"]
+    assert ped_uk["results"][0]["specialty"] == "Pediatric & Neonatal Nursing"
+
+    ot_res = client.get("/api/v1/jobs/matched?search=OT&include_flagged=false", headers=headers).json()
+    assert ot_res["total_evaluated"] > 0
+    assert ot_res["results"][0]["specialty"] == "Perioperative Nursing"
+
+    # Spelling tolerance ("Germny" -> Germany)
+    de_res = client.get("/api/v1/jobs/matched?search=Germany&include_flagged=false", headers=headers).json()
+    de_typo = client.get("/api/v1/jobs/matched?search=Germny&include_flagged=false", headers=headers).json()
+    assert de_res["total_evaluated"] > 0
+    assert de_typo["total_evaluated"] == de_res["total_evaluated"]
+    assert all(j["country_iso"] == "DE" for j in de_typo["results"])
+    assert de_typo["search_meta"]["corrected_terms"].get("germny") == "Germany"
+
+    # MiniLM semantic phrasing ("breathing machine ventilator")
+    sem_res = client.get(
+        "/api/v1/jobs/matched?search=breathing%20machine%20ventilator&include_flagged=false",
+        headers=headers,
+    ).json()
+    assert sem_res["total_evaluated"] > 0
+    assert sem_res["results"][0]["specialty"] == "Critical Care & ICU Nursing"
+
+    # 3. Unsupported professions & unrelated nonexistent queries return 0 honest results
+    for unsup_q, expected_role in [("Doctor", "Doctor"), ("Pharmacist", "Pharmacist")]:
+        u_res = client.get(f"/api/v1/jobs/matched?search={unsup_q}&include_flagged=false", headers=headers).json()
+        assert u_res["total_evaluated"] == 0
+        assert u_res["search_meta"]["unsupported_role_detected"] == expected_role
+
+    for nonsense_q in ("astronaut", "quantum%20chef"):
+        n_res = client.get(f"/api/v1/jobs/matched?search={nonsense_q}&include_flagged=false", headers=headers).json()
+        assert n_res["total_evaluated"] == 0
+        assert n_res["search_meta"]["match_mode"] == "no_match"
+
+    # 4. Restrictive filter recovery counts global matches without fabricating hits
+    mismatch = client.get(
+        "/api/v1/jobs/matched?search=Berlin&country_iso=AE&include_flagged=false",
+        headers=headers,
+    ).json()
+    assert mismatch["total_evaluated"] == 0
+    assert mismatch["search_meta"]["unfiltered_search_count"] >= 1
+    assert len(mismatch["search_meta"]["related_specialties"]) > 0

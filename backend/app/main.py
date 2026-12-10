@@ -10,6 +10,7 @@ os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 
 from app.core.config import get_settings
 from app.core.database import Base, SessionLocal, engine
+from app.services.matching_engine import get_embedding_model
 from app.services.seed_reference import seed_reference_data
 from app.api.v1 import admin, applications, auth, innovation, jobs, profiles, reference, trust
 
@@ -24,6 +25,7 @@ async def lifespan(_app: FastAPI):
         seed_reference_data(db)
     finally:
         db.close()
+    get_embedding_model()
     yield
 
 

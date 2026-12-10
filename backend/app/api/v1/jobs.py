@@ -1,4 +1,5 @@
 import json
+import re
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
@@ -22,13 +23,18 @@ from app.models import (
 from app.schemas.job import JobCreateRequest, JobUpdateRequest, OrganizationUpdateRequest
 from app.services.eligibility_engine import evaluate_job_eligibility
 from app.services.fraud_screening import screen_job_fraud_risk
+from app.services.job_search import (
+    build_search_suggestions,
+    get_browse_specialties,
+    search_jobs_ranked,
+)
 from app.services.matching_engine import match_candidate_to_jobs
 from app.services.profile_serializer import job_to_dict, profile_to_state
 
 router = APIRouter(prefix="/jobs", tags=["Vacancies & Hybrid AI Matching"])
 
 
-def _apply_job_dict_filters(
+def _apply_job_dict_filters_with_meta(
     job_dicts: List[Dict[str, Any]],
     *,
     role: Optional[str] = None,
@@ -41,11 +47,22 @@ def _apply_job_dict_filters(
     employment_type: Optional[str] = None,
     visa_sponsorship: Optional[bool] = None,
     search: Optional[str] = None,
-) -> List[Dict[str, Any]]:
-    filtered = job_dicts
+    saved_ids: Optional[set[int]] = None,
+    saved_only: bool = False,
+) -> tuple[List[Dict[str, Any]], Dict[str, Any]]:
+    filtered = list(job_dicts)
     if role and role.strip() and role.strip().lower() not in {"all", "registered nurse"}:
         # Currently validated database coverage holds Registered Nurse positions only
-        return []
+        return [], {
+            "query": (search or "").strip(),
+            "interpreted_terms": [],
+            "corrected_terms": {},
+            "unsupported_role_detected": role.strip(),
+            "match_mode": "unsupported_role",
+            "did_you_mean": [],
+            "related_specialties": get_browse_specialties(job_dicts)[:5],
+            "unfiltered_search_count": 0,
+        }
     if country_iso:
         c_up = country_iso.upper()
         filtered = [j for j in filtered if j["country_iso"].upper() == c_up]
@@ -74,18 +91,23 @@ def _apply_job_dict_filters(
         filtered = [j for j in filtered if j.get("employment_type", "").lower() == et]
     if visa_sponsorship is not None:
         filtered = [j for j in filtered if bool(j.get("visa_sponsorship")) is visa_sponsorship]
-    if search and search.strip():
-        q = search.strip().lower()
-        filtered = [
-            j
-            for j in filtered
-            if q in j.get("title", "").lower()
-            or q in j.get("display_title", "").lower()
-            or q in j.get("organization_name", "").lower()
-            or q in j.get("specialty", "").lower()
-            or q in j.get("description", "").lower()
-            or any(q in sk.lower() for sk in j.get("desired_skills", []))
-        ]
+    if saved_only and saved_ids is not None:
+        filtered = [j for j in filtered if j["id"] in saved_ids]
+
+    filtered, meta = search_jobs_ranked(filtered, search or "", all_open_job_dicts=job_dicts)
+    if not filtered and search and search.strip() and not meta.get("unsupported_role_detected"):
+        unfiltered_hits, _ = search_jobs_ranked(list(job_dicts), search, all_open_job_dicts=job_dicts)
+        meta["unfiltered_search_count"] = len(unfiltered_hits)
+    else:
+        meta["unfiltered_search_count"] = len(filtered)
+    return filtered, meta
+
+
+def _apply_job_dict_filters(
+    job_dicts: List[Dict[str, Any]],
+    **kwargs: Any,
+) -> List[Dict[str, Any]]:
+    filtered, _ = _apply_job_dict_filters_with_meta(job_dicts, **kwargs)
     return filtered
 
 
@@ -154,6 +176,7 @@ def get_job_filter_options(db: Session = Depends(get_db)) -> Dict[str, Any]:
         cities_by_country[c].sort()
 
     specialties = sorted({d["specialty"] for d in dicts if d["specialty"]})
+    specialties_with_counts = get_browse_specialties(dicts)
     facility_types = sorted({d["facility_type"] for d in dicts if d["facility_type"]})
     employment_types = sorted({d["employment_type"] for d in dicts if d["employment_type"]})
 
@@ -181,12 +204,37 @@ def get_job_filter_options(db: Session = Depends(get_db)) -> Dict[str, Any]:
             "Radiology Technician": ["Diagnostic Imaging (Future Expansion)", "CT / MRI Technologist (Future Expansion)"],
             "Other Allied Healthcare Professionals": ["Respiratory Therapy (Future Expansion)", "Midwifery & Allied Care (Future Expansion)"],
         },
+        "specialties_with_counts": specialties_with_counts,
         "countries": [{"iso_code": iso, "name": name} for iso, name in countries],
         "cities_by_country": cities_by_country,
         "facility_types": facility_types,
         "employment_types": employment_types,
         "visa_sponsorship_available_count": sum(1 for d in dicts if d["visa_sponsorship"]),
+        "total_open_jobs": len(dicts),
     }
+
+
+@router.get("/search-suggestions")
+def get_job_search_suggestions(
+    q: str = Query(default=""),
+    country_iso: Optional[str] = None,
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    """Return real database-driven grouped autocomplete suggestions for Find Jobs."""
+    open_jobs = db.query(Job).filter(Job.status == "open").all()
+    dicts = [job_to_dict(j) for j in open_jobs]
+    payload = build_search_suggestions(dicts, query=q, country_iso=country_iso)
+    payload["browse_specialties"] = get_browse_specialties(dicts)
+    return payload
+
+
+def _salary_sort_value(salary_range: str) -> float:
+    nums = [float(n.replace(",", "")) for n in re.findall(r"\d[\d,]*", salary_range or "")]
+    if not nums:
+        return 0.0
+    upper = salary_range.upper()
+    factor = 1.25 if "GBP" in upper else 1.08 if "EUR" in upper else 0.27 if "AED" in upper else 1.0
+    return max(nums) * factor
 
 
 @router.get("/matched")
@@ -202,6 +250,7 @@ def get_matched_jobs_for_candidate(
     eligibility_status: Optional[str] = None,
     visa_sponsorship: Optional[bool] = None,
     search: Optional[str] = None,
+    sort_by: str = Query(default="recommended"),
     saved_only: bool = False,
     include_flagged: bool = True,
     limit: int = Query(default=25, ge=1, le=200),
@@ -222,14 +271,9 @@ def get_matched_jobs_for_candidate(
     }
 
     q = db.query(Job).filter(Job.status.in_(["open", "flagged"] if include_flagged else ["open"]))
-    if country_iso:
-        c = db.query(Country).filter(Country.iso_code == country_iso.upper()).first()
-        if c:
-            q = q.filter(Job.country_id == c.id)
-
-    jobs = q.all()
-    job_dicts = _apply_job_dict_filters(
-        [job_to_dict(j) for j in jobs],
+    all_job_dicts = [job_to_dict(j) for j in q.all()]
+    job_dicts, search_meta = _apply_job_dict_filters_with_meta(
+        all_job_dicts,
         role=role,
         specialty=specialty,
         country_iso=country_iso,
@@ -240,9 +284,10 @@ def get_matched_jobs_for_candidate(
         employment_type=employment_type,
         visa_sponsorship=visa_sponsorship,
         search=search,
+        saved_ids=saved_ids,
+        saved_only=saved_only,
     )
-    if saved_only:
-        job_dicts = [j for j in job_dicts if j["id"] in saved_ids]
+    search_scores = {j["id"]: float(j.get("_search_score") or 0.0) for j in job_dicts}
 
     state = profile_to_state(profile)
     matches, timings = match_candidate_to_jobs(state, job_dicts, include_tfidf=True)
@@ -254,12 +299,34 @@ def get_matched_jobs_for_candidate(
     for m in matches:
         m["is_saved"] = m["job_id"] in saved_ids
         m["has_applied"] = m["job_id"] in applied_ids
+        m["search_relevance"] = search_scores.get(m["job_id"], 0.0)
+
+    sb = (sort_by or "recommended").strip().lower()
+    rank_map = {"ELIGIBLE": 0, "PARTIALLY_ELIGIBLE_PENDING": 1, "UNKNOWN": 2, "INELIGIBLE": 3}
+    if sb == "match_desc":
+        matches.sort(key=lambda m: float(m.get("semantic_score") or 0), reverse=True)
+    elif sb == "experience_asc":
+        matches.sort(key=lambda m: (float(m.get("min_experience_years") or 0), -float(m.get("semantic_score") or 0)))
+    elif sb == "salary_desc":
+        matches.sort(key=lambda m: (_salary_sort_value(m.get("salary_range", "")), float(m.get("semantic_score") or 0)), reverse=True)
+    elif sb == "eligible_first":
+        matches.sort(key=lambda m: (rank_map.get(m.get("eligibility_status", ""), 4), -float(m.get("semantic_score") or 0)))
+    elif search and search.strip():
+        # Prioritize exact and relevant search matches when searching under Recommended sort
+        matches.sort(
+            key=lambda m: (
+                -float(m.get("search_relevance") or 0),
+                rank_map.get(m.get("eligibility_status", ""), 4),
+                -float(m.get("semantic_score") or 0),
+            )
+        )
 
     return {
         "candidate_display_name": profile.display_name,
         "total_evaluated": len(matches),
         "saved_job_ids": sorted(saved_ids),
         "timings_ms": timings,
+        "search_meta": search_meta,
         "results": matches[:limit],
     }
 

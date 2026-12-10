@@ -11,6 +11,10 @@ export class ApiError extends Error {
   }
 }
 
+export function isAbortError(err: unknown): boolean {
+  return err instanceof DOMException && err.name === 'AbortError';
+}
+
 export function getStoredToken(): string | null {
   try {
     if (typeof window !== 'undefined' && window.localStorage && typeof window.localStorage.getItem === 'function') {
@@ -49,15 +53,21 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
-  const res = await fetch(`${API_BASE}${path}`, {
-    ...options,
-    headers,
-  }).catch(() => {
+  let res: Response;
+  try {
+    res = await fetch(`${API_BASE}${path}`, {
+      ...options,
+      headers,
+    });
+  } catch (err) {
+    if (isAbortError(err)) {
+      throw err;
+    }
     throw new ApiError(
       0,
-      'Unable to reach CareBridge AI right now. Please check that the service is running and try again.'
-    );
-  });
+      'Unable to reach CareBridge AI right now. Please check that the service is running and try again.',
+      );
+  }
 
   if (!res.ok) {
     let detail =
@@ -98,13 +108,12 @@ export interface UserInfo {
   role: 'candidate' | 'employer' | 'admin';
   is_active: boolean;
   is_demo: boolean;
-  created_at: string;
 }
 
 export interface DemoAccount {
-  role: 'candidate' | 'employer' | 'admin';
-  label: string;
   email: string;
   password: string;
+  role: 'candidate' | 'employer' | 'admin';
+  label: string;
   description: string;
 }

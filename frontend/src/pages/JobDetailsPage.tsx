@@ -12,6 +12,7 @@ import {
 import { apiRequest } from '@/api/client';
 import { Alert, Badge, Button, Card, HelpTip, LoadingState } from '@/components/ui';
 import {
+  cleanJobDescription,
   cleanJobTitle,
   cleanOrganizationName,
   formatAuthorityName,
@@ -184,7 +185,7 @@ export function JobDetailsPage() {
           </div>
         </div>
 
-        <p className="text-sm leading-relaxed text-slate-700">{job.description}</p>
+        <p className="text-sm leading-relaxed text-slate-700">{cleanJobDescription(job.description)}</p>
 
         <div className="grid gap-3 border-t border-slate-200 pt-4 text-xs sm:grid-cols-2 lg:grid-cols-4">
           <div>
@@ -259,15 +260,10 @@ export function JobDetailsPage() {
             </ul>
           )}
           <div className="pt-2 flex flex-wrap gap-2">
-            <Link to={`/candidate/digital-twin?country=${job.country_iso}&jurisdiction=${job.jurisdiction_code}`}>
+            <Link to={`/candidate/career-plan?country=${job.country_iso}&jurisdiction=${job.jurisdiction_code}`}>
               <Button variant="outline" size="sm">
-                <Cpu className="h-4 w-4" />
-                Plan My Career in Simulator
-              </Button>
-            </Link>
-            <Link to="/candidate/pathway-optimizer">
-              <Button variant="ghost" size="sm">
-                View Step-by-Step Roadmap
+                <Cpu className="h-4 w-4" aria-hidden="true" />
+                Open Career Plan for {formatJurisdictionLabel(job.jurisdiction_code, job.country_name)}
               </Button>
             </Link>
           </div>

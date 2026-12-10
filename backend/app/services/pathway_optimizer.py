@@ -55,14 +55,7 @@ def _expand_route_variants(G: nx.DiGraph, target_node: str) -> List[Tuple[str, L
         keep_nodes = [n for n in sub.nodes if n not in excluded]
         route_graph = sub.subgraph(keep_nodes)
         ordered = list(nx.topological_sort(route_graph))
-        label_parts = [
-            (
-                sub.nodes[c]["title"].split("—")[1].strip()
-                if "—" in sub.nodes[c]["title"]
-                else sub.nodes[c]["title"].strip()
-            )
-            for c in combo
-        ]
+        label_parts = [sub.nodes[c]["title"].strip() for c in combo]
         variants.append((f"Via {' + '.join(label_parts)}", ordered))
 
     return variants

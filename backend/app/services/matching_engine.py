@@ -1,5 +1,6 @@
 import hashlib
 import os
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -13,29 +14,33 @@ from app.services.eligibility_engine import evaluate_job_eligibility
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
 
 _EMBED_MODEL = None
+_MODEL_LOCK = threading.Lock()
 _VECTOR_CACHE: Dict[str, np.ndarray] = {}
+_CACHE_LOCK = threading.Lock()
 
 
 def get_embedding_model():
-    """Load sentence-transformers/all-MiniLM-L6-v2 on CPU with offline cache fallback."""
+    """Load sentence-transformers/all-MiniLM-L6-v2 on CPU thread-safely with offline cache fallback."""
     global _EMBED_MODEL
     if _EMBED_MODEL is None:
-        from sentence_transformers import SentenceTransformer
+        with _MODEL_LOCK:
+            if _EMBED_MODEL is None:
+                from sentence_transformers import SentenceTransformer
 
-        settings = get_settings()
-        try:
-            _EMBED_MODEL = SentenceTransformer(
-                settings.EMBEDDING_MODEL_NAME,
-                device="cpu",
-                token=False,
-                local_files_only=True,
-            )
-        except Exception:
-            _EMBED_MODEL = SentenceTransformer(
-                settings.EMBEDDING_MODEL_NAME,
-                device="cpu",
-                token=False,
-            )
+                settings = get_settings()
+                try:
+                    _EMBED_MODEL = SentenceTransformer(
+                        settings.EMBEDDING_MODEL_NAME,
+                        device="cpu",
+                        token=False,
+                        local_files_only=True,
+                    )
+                except Exception:
+                    _EMBED_MODEL = SentenceTransformer(
+                        settings.EMBEDDING_MODEL_NAME,
+                        device="cpu",
+                        token=False,
+                    )
     return _EMBED_MODEL
 
 
@@ -76,20 +81,22 @@ def encode_texts(texts: List[str]) -> np.ndarray:
 
 
 def encode_texts_cached(texts: List[str]) -> np.ndarray:
-    """Encode texts while reusing cached normalized vectors for unchanged job descriptions."""
+    """Encode texts while reusing cached normalized vectors thread-safely."""
     if not texts:
         return np.zeros((0, 384), dtype=np.float32)
     keys = [hashlib.sha256(t.encode("utf-8")).hexdigest() for t in texts]
-    missing_indices = [i for i, k in enumerate(keys) if k not in _VECTOR_CACHE]
+    with _CACHE_LOCK:
+        missing_indices = [i for i, k in enumerate(keys) if k not in _VECTOR_CACHE]
     if missing_indices:
         missing_texts = [texts[i] for i in missing_indices]
         new_vecs = encode_texts(missing_texts)
-        for idx, vec in zip(missing_indices, new_vecs):
-            if len(_VECTOR_CACHE) < 2000:
-                _VECTOR_CACHE[keys[idx]] = vec
-            # Keep local ref even if cache full
-            _VECTOR_CACHE.setdefault(keys[idx], vec)
-    return np.stack([_VECTOR_CACHE[k] for k in keys])
+        with _CACHE_LOCK:
+            for idx, vec in zip(missing_indices, new_vecs):
+                if len(_VECTOR_CACHE) < 2000:
+                    _VECTOR_CACHE[keys[idx]] = vec
+                _VECTOR_CACHE.setdefault(keys[idx], vec)
+    with _CACHE_LOCK:
+        return np.stack([_VECTOR_CACHE[k] for k in keys])
 
 
 def compute_tfidf_similarities(query_text: str, doc_texts: List[str]) -> List[float]:

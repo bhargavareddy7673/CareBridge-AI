@@ -19,16 +19,87 @@ def _has_bsn_3yr(qualifications: List[Dict[str, Any]]) -> bool:
     return False
 
 
-def _meets_uk_english(lang: Dict[str, Any]) -> bool:
-    ielts_overall = float(lang.get("IELTS_overall") or 0)
-    ielts_writing = float(lang.get("IELTS_writing") or ielts_overall)
-    if ielts_overall >= 7.0 and ielts_writing >= 6.5:
-        return True
+_OET_RANK = {"A": 5, "B": 4, "C+": 3, "C": 2, "D": 1, "E": 0}
+
+
+def _parse_float(val: Any) -> Optional[float]:
+    if val is None or val == "":
+        return None
+    try:
+        return float(val)
+    except (TypeError, ValueError):
+        return None
+
+
+def _assess_uk_english(lang: Dict[str, Any]) -> tuple[bool, Optional[str]]:
+    """
+    Validate complete UK NMC English standards:
+    - Academic IELTS: Listening >= 7.0, Reading >= 7.0, Speaking >= 7.0, Writing >= 6.5 (and Overall >= 7.0).
+    - OET Nursing: Listening/Reading/Speaking >= Grade B, Writing >= Grade C+.
+    """
+    overall = _parse_float(lang.get("IELTS_overall"))
+    reading = _parse_float(lang.get("IELTS_reading"))
+    listening = _parse_float(lang.get("IELTS_listening"))
+    speaking = _parse_float(lang.get("IELTS_speaking"))
+    writing = _parse_float(lang.get("IELTS_writing"))
+
+    has_any_ielts = any(x is not None and x > 0 for x in [overall, reading, listening, speaking, writing])
+    ielts_fail_reason: Optional[str] = None
+    if has_any_ielts:
+        eff_overall = overall if overall is not None else min(
+            x for x in [reading, listening, speaking, writing] if x is not None
+        )
+        eff_reading = reading if reading is not None else eff_overall
+        eff_listening = listening if listening is not None else eff_overall
+        eff_speaking = speaking if speaking is not None else eff_overall
+        eff_writing = writing if writing is not None else eff_overall
+
+        failures: List[str] = []
+        if eff_overall < 7.0:
+            failures.append(f"Overall {eff_overall:.1f} (need >= 7.0)")
+        if eff_listening < 7.0:
+            failures.append(f"Listening {eff_listening:.1f} (need >= 7.0)")
+        if eff_reading < 7.0:
+            failures.append(f"Reading {eff_reading:.1f} (need >= 7.0)")
+        if eff_speaking < 7.0:
+            failures.append(f"Speaking {eff_speaking:.1f} (need >= 7.0)")
+        if eff_writing < 6.5:
+            failures.append(f"Writing {eff_writing:.1f} (need >= 6.5)")
+
+        if not failures:
+            return True, None
+        ielts_fail_reason = (
+            "NMC English requirement not met — IELTS component shortfall: " + ", ".join(failures)
+        )
+
     oet_grade = str(lang.get("OET_grade") or "").upper().strip()
+    oet_listening = str(lang.get("OET_listening") or oet_grade).upper().strip()
+    oet_reading = str(lang.get("OET_reading") or oet_grade).upper().strip()
+    oet_speaking = str(lang.get("OET_speaking") or oet_grade).upper().strip()
     oet_writing = str(lang.get("OET_writing") or oet_grade).upper().strip()
-    if oet_grade in {"A", "B"} and oet_writing in {"A", "B", "C+"}:
-        return True
-    return False
+
+    if any(g in _OET_RANK for g in [oet_grade, oet_listening, oet_reading, oet_speaking, oet_writing]):
+        oet_failures: List[str] = []
+        if _OET_RANK.get(oet_listening, -1) < _OET_RANK["B"]:
+            oet_failures.append(f"Listening {oet_listening or 'missing'} (need B)")
+        if _OET_RANK.get(oet_reading, -1) < _OET_RANK["B"]:
+            oet_failures.append(f"Reading {oet_reading or 'missing'} (need B)")
+        if _OET_RANK.get(oet_speaking, -1) < _OET_RANK["B"]:
+            oet_failures.append(f"Speaking {oet_speaking or 'missing'} (need B)")
+        if _OET_RANK.get(oet_writing, -1) < _OET_RANK["C+"]:
+            oet_failures.append(f"Writing {oet_writing or 'missing'} (need C+)")
+        if not oet_failures:
+            return True, None
+        return False, "NMC English requirement not met — OET component shortfall: " + ", ".join(oet_failures)
+
+    return False, (
+        ielts_fail_reason
+        or "NMC English requirement not met (need IELTS >= 7.0 Listening/Reading/Speaking & >= 6.5 Writing, or OET B L/R/S & C+ Writing)"
+    )
+
+
+def _meets_uk_english(lang: Dict[str, Any]) -> bool:
+    return _assess_uk_english(lang)[0]
 
 
 def _meets_german_b2(lang: Dict[str, Any]) -> bool:
@@ -86,13 +157,14 @@ def evaluate_jurisdiction_eligibility(
                 "label": "NMC Online Qualification Evaluation (£167) pending",
             })
 
-        if _meets_uk_english(lang) or regs.get("NMC"):
-            met.append({"code": "UK_ENGLISH", "label": "NMC English Language Standard (IELTS 7.0/6.5W or OET B/C+W)"})
+        english_ok, english_fail_reason = _assess_uk_english(lang)
+        if english_ok or regs.get("NMC"):
+            met.append({"code": "UK_ENGLISH", "label": "NMC English Language Standard (IELTS 7.0 L/R/S, 6.5 W or OET B L/R/S, C+ W)"})
             completed_codes.extend(["UK_ENGLISH_IELTS", "UK_ENGLISH_OET"])
         else:
             missing.append({
                 "code": "UK_ENGLISH",
-                "label": "NMC English requirement not met (need IELTS >= 7.0 overall / >= 6.5 writing OR OET B / C+ writing)",
+                "label": english_fail_reason or "NMC English requirement not met (need IELTS >= 7.0 L/R/S, >= 6.5 Writing OR OET B L/R/S, C+ Writing)",
             })
 
         if exams.get("UK_CBT") or regs.get("NMC"):

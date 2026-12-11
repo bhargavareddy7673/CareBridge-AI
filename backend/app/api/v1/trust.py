@@ -88,6 +88,14 @@ async def upload_credential(
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+    from app.core.config import get_settings
+
+    app_settings = get_settings()
+    if app_settings.is_production and not app_settings.ALLOW_EPHEMERAL_UPLOADS:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Private document uploads are disabled on ephemeral public hosting until persistent private storage is configured.",
+        )
 
     raw_bytes = await file.read()
     meta = save_credential_file(raw_bytes, file.filename or "credential.pdf", file.content_type or "application/pdf")

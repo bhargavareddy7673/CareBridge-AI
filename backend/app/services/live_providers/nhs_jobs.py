@@ -44,6 +44,8 @@ class NHSJobsProvider(BaseJobProvider):
 
     def is_configured(self) -> bool:
         settings = get_settings()
+        if settings.is_production and not settings.ENABLE_PUBLIC_LIVE_FEED_REDISTRIBUTION:
+            return False
         return bool(settings.NHS_JOBS_ENABLED and settings.NHS_JOBS_BASE_URL)
 
     def parse_xml_payload(self, xml_bytes: bytes | str) -> List[NormalizedExternalVacancy]:

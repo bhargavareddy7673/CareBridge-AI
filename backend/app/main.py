@@ -2,9 +2,10 @@ import asyncio
 from contextlib import asynccontextmanager
 import os
 
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 # Prevent expired user HF OAuth tokens from breaking public all-MiniLM-L6-v2 loads
 os.environ.setdefault("HF_HUB_DISABLE_IMPLICIT_TOKEN", "1")
@@ -129,3 +130,19 @@ app.include_router(applications.router, prefix=settings.API_V1_PREFIX)
 app.include_router(innovation.router, prefix=settings.API_V1_PREFIX)
 app.include_router(trust.router, prefix=settings.API_V1_PREFIX)
 app.include_router(admin.router, prefix=settings.API_V1_PREFIX)
+
+# Optional single-container SPA serving (for Hugging Face Docker Spaces)
+_STATIC_DIR = os.environ.get("CAREBRIDGE_STATIC_DIR", "/app/static")
+if os.path.isdir(_STATIC_DIR):
+    _ASSETS_DIR = os.path.join(_STATIC_DIR, "assets")
+    if os.path.isdir(_ASSETS_DIR):
+        app.mount("/assets", StaticFiles(directory=_ASSETS_DIR), name="static-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    def serve_spa(full_path: str):
+        if full_path.startswith("api/") or full_path == "health":
+            raise HTTPException(status_code=404, detail="Not found")
+        candidate = os.path.join(_STATIC_DIR, full_path)
+        if full_path and os.path.isfile(candidate):
+            return FileResponse(candidate)
+        return FileResponse(os.path.join(_STATIC_DIR, "index.html"))

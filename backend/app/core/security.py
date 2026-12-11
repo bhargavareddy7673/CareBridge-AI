@@ -89,6 +89,12 @@ def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User not found or inactive",
         )
+    token_tv = payload.get("tv")
+    if token_tv is not None and int(token_tv) != int(getattr(user, "token_version", 1)):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session invalidated. Please sign in again.",
+        )
     return user
 
 

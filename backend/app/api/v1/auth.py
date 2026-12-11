@@ -127,7 +127,11 @@ def register(
         ip_address=request.client.host if request.client else "local",
     )
 
-    token = create_access_token(subject=str(user.id), role=payload.role)
+    token = create_access_token(
+        subject=str(user.id),
+        role=payload.role,
+        extra_claims={"tv": getattr(user, "token_version", 1)},
+    )
     return TokenResponse(access_token=token, user=_to_user_out(user))
 
 
@@ -164,7 +168,11 @@ def login(
         details={"role": role_name, "is_demo": user.is_demo},
         ip_address=request.client.host if request.client else "local",
     )
-    token = create_access_token(subject=str(user.id), role=role_name)
+    token = create_access_token(
+        subject=str(user.id),
+        role=role_name,
+        extra_claims={"tv": getattr(user, "token_version", 1)},
+    )
     return TokenResponse(access_token=token, user=_to_user_out(user))
 
 
@@ -236,6 +244,7 @@ def change_password(
             detail="New password must differ from the current password.",
         )
     current_user.password_hash = hash_password(payload.new_password)
+    current_user.token_version = int(getattr(current_user, "token_version", 1)) + 1
     if role_name == "admin":
         current_user.is_demo = False
     db.commit()

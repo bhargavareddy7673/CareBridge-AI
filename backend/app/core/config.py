@@ -20,6 +20,8 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = "admin@carebridge.ai"
     ADMIN_INITIAL_PASSWORD: str = "DemoAdmin2026!"
     ENABLE_PUBLIC_DEMO_ACCOUNTS: bool = True
+    ALLOW_EPHEMERAL_UPLOADS: bool = False
+    ENABLE_PUBLIC_LIVE_FEED_REDISTRIBUTION: bool = False
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
 

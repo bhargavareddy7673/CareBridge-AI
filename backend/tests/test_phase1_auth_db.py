@@ -203,8 +203,15 @@ def test_production_safety_password_rotation_and_postgres_url_normalization(clie
         "/api/v1/auth/login", json={"email": "rotate.tester@example.com", "password": "InitialPassword123!"}
     )
     assert old_login.status_code == 401
+
+    # Old JWT token issued before password rotation must be immediately invalidated
+    old_session = client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {tok}"})
+    assert old_session.status_code == 401
+
     new_login = client.post(
         "/api/v1/auth/login", json={"email": "rotate.tester@example.com", "password": "RotatedStrongPassword!456"}
     )
     assert new_login.status_code == 200
-    client.delete("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_login.json()['access_token']}"})
+    new_tok = new_login.json()["access_token"]
+    assert client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_tok}"}).status_code == 200
+    client.delete("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_tok}"})

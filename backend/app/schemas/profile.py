@@ -26,7 +26,7 @@ class ExperienceInput(BaseModel):
     job_title: str = Field(min_length=1, max_length=160)
     facility_name: str = Field(default="", max_length=200)
     country: str = Field(default="", max_length=80)
-    specialty: str = Field(default="General Nursing", max_length=120)
+    specialty: str = Field(default="", max_length=120)
     start_date: str = Field(default="", max_length=32)
     end_date: str = Field(default="Present", max_length=32)
     years_duration: float = Field(default=1.0, ge=0.0, le=60.0)

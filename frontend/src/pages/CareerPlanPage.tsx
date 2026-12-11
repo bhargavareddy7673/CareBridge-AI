@@ -52,11 +52,13 @@ interface EligibilityRow {
 }
 
 interface BaselineResponse {
+  assessment_supported?: boolean;
+  scope_message?: string;
   profile: {
     display_name: string;
     profession: string;
     specialization: string;
-    years_experience: number;
+    years_experience: number | null;
     budget_usd: number;
     available_weeks: number;
     skills: string[];
@@ -312,6 +314,9 @@ export function CareerPlanPage({
         const startWeeks = base.profile.available_weeks || 30;
         setBudget(startBudget);
         setWeeks(startWeeks);
+        if (base.assessment_supported === false || !base.eligibility_matrix?.length) {
+          return Promise.resolve<[void, void]>([undefined, undefined]);
+        }
         return Promise.all([
           loadDestinationData(initialCountry, initialJur, startBudget, startWeeks, controller.signal),
           apiRequest<SimulationResult>('/innovation/digital-twin/simulate', {
@@ -477,6 +482,47 @@ export function CareerPlanPage({
   const currentEligRow =
     baseline.eligibility_matrix.find((r) => r.jurisdiction_code === jurisdiction) ||
     baseline.eligibility_matrix[0];
+
+  if (baseline.assessment_supported === false || !currentEligRow) {
+    return (
+      <div className="space-y-5 cb-fade-in">
+        <PageIntro
+          title="My Career Plan"
+          description="Country licensing roadmaps and readiness plans currently support Registered Nurses."
+          nextStep="You can browse open healthcare vacancies or update your resume and profession in My Profile."
+          badge={baseline.profile.is_synthetic ? <Badge tone="amber">Sample Profile</Badge> : undefined}
+        />
+
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">
+              Detected Profession: {baseline.profile.profession}
+            </h2>
+            <Badge tone="slate">Career Roadmap Unavailable</Badge>
+          </div>
+          <p className="text-sm text-slate-700">
+            {baseline.scope_message ||
+              'Our personalised healthcare career planning currently supports Registered Nurses. You can still explore available job opportunities.'}
+          </p>
+          <p className="text-xs text-slate-600">
+            No nursing qualifications or statutory nurse licensing simulations are applied to non-nursing or unconfirmed profiles. If you are a Registered Nurse, please upload a nursing resume or confirm your profession in My Profile.
+          </p>
+          <div className="flex flex-wrap gap-3 pt-1">
+            <Link to="/candidate/jobs">
+              <Button variant="secondary">Browse Available Jobs</Button>
+            </Link>
+            <Link to="/candidate/resume">
+              <Button variant="outline">Review My Resume</Button>
+            </Link>
+            <Link to="/candidate/profile">
+              <Button variant="outline">Update Profession in My Profile</Button>
+            </Link>
+          </div>
+        </Card>
+      </div>
+    );
+  }
+
   const eligInfo = formatEligibilityStatus(currentEligRow.eligibility_status);
   const primaryPathway = optimizer?.pathways[0] || null;
 

@@ -124,6 +124,30 @@ def evaluate_jurisdiction_eligibility(
             "AE": "AE-DHA",
         }.get(country_code, f"{country_code}-GEN")
 
+    raw_prof = candidate_state.get("profession")
+    if raw_prof is not None and str(raw_prof).strip() != "Registered Nurse":
+        prof_label = str(raw_prof).strip() or "Unknown / Pending Confirmation"
+        return {
+            "country_code": country_code,
+            "jurisdiction_code": jurisdiction_code,
+            "eligibility_status": "ASSESSMENT_UNAVAILABLE",
+            "assessment_supported": False,
+            "profession_checked": prof_label,
+            "met_requirements": [],
+            "missing_requirements": [],
+            "unknown_requirements": [
+                {
+                    "code": "PROFESSION_OUT_OF_SCOPE",
+                    "label": (
+                        f"Personalised healthcare licensing assessment currently supports Registered Nurses only "
+                        f"(current profile: {prof_label})."
+                    ),
+                }
+            ],
+            "completed_codes": [],
+            "years_experience": candidate_state.get("years_experience"),
+        }
+
     qualifications = candidate_state.get("qualifications", [])
     lang = candidate_state.get("language_proficiency", {})
     exams = candidate_state.get("exam_status", {})
@@ -301,13 +325,38 @@ def evaluate_job_eligibility(candidate_state: Dict[str, Any], job_dict: Dict[str
     jurisdiction_code = job_dict.get("jurisdiction_code")
     base = evaluate_jurisdiction_eligibility(candidate_state, country_iso, jurisdiction_code)
 
-    years_exp = float(candidate_state.get("years_experience") or 0.0)
+    if base.get("eligibility_status") == "ASSESSMENT_UNAVAILABLE" or (
+        job_dict.get("professional_role") and job_dict.get("professional_role") != "Registered Nurse"
+    ):
+        role_note = job_dict.get("professional_role") or base.get("profession_checked") or "Current role"
+        return {
+            **base,
+            "assessment_supported": False,
+            "eligibility_status": "ASSESSMENT_UNAVAILABLE",
+            "met_requirements": [],
+            "missing_requirements": [],
+            "unknown_requirements": base.get("unknown_requirements") or [
+                {
+                    "code": "ASSESSMENT_UNAVAILABLE",
+                    "label": f"Personalised statutory licensing validation covers Registered Nurses only ({role_note}).",
+                }
+            ],
+            "is_fully_eligible": False,
+        }
+
+    raw_years = candidate_state.get("years_experience")
+    years_exp = float(raw_years) if raw_years is not None else 0.0
     min_exp = float(job_dict.get("min_experience_years") or 0.0)
     missing = list(base["missing_requirements"])
     met = list(base["met_requirements"])
 
     if min_exp > 0:
-        if years_exp >= min_exp:
+        if raw_years is None:
+            missing.append({
+                "code": "JOB_MIN_EXPERIENCE",
+                "label": f"Job requires {min_exp:.1f} yrs clinical experience (experience not yet specified in profile)",
+            })
+        elif years_exp >= min_exp:
             met.append({"code": "JOB_MIN_EXPERIENCE", "label": f"Experience meets job minimum ({years_exp:.1f} >= {min_exp:.1f} yrs)"})
         else:
             missing.append({
@@ -327,6 +376,7 @@ def evaluate_job_eligibility(candidate_state: Dict[str, Any], job_dict: Dict[str
 
     return {
         **base,
+        "assessment_supported": True,
         "eligibility_status": status,
         "met_requirements": met,
         "missing_requirements": missing,

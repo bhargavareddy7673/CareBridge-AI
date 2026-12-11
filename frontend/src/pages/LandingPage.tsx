@@ -123,7 +123,7 @@ export function LandingPage() {
                   </div>
                   <div className="rounded-lg border border-white/10 bg-white/5 p-2.5">
                     <span className="block text-slate-300">Responsible Hiring</span>
-                    <span className="mt-0.5 block font-semibold text-white">WHO 2023 aligned</span>
+                    <span className="mt-0.5 block font-semibold text-white">WHO 2026 aligned</span>
                   </div>
                 </div>
               </div>

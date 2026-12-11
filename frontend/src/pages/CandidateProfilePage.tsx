@@ -39,7 +39,7 @@ interface ProfileState {
   nationality_iso: string;
   current_country_iso: string;
   profession: string;
-  years_experience: number;
+  years_experience: number | null;
   specialization: string;
   summary: string;
   budget_usd: number;
@@ -49,6 +49,8 @@ interface ProfileState {
   exam_status: Record<string, boolean>;
   registration_status: Record<string, boolean>;
   skills: string[];
+  technical_skills?: string[];
+  general_skills?: string[];
   qualifications: Array<{
     degree_title: string;
     institution: string;
@@ -57,6 +59,7 @@ interface ProfileState {
     duration_years: number;
   }>;
   resume_reviewed: boolean;
+  domain_supported_for_licensing?: boolean;
   is_synthetic: boolean;
 }
 
@@ -88,6 +91,19 @@ const COUNTRY_OPTIONS = [
   { code: 'AE', label: 'United Arab Emirates' },
 ];
 
+const PROFILE_ROLES = [
+  { value: 'Registered Nurse', label: 'Registered Nurse (Validated UK / DE / AE Licensing Coverage)' },
+  { value: 'Doctor', label: 'Doctor — General Job Discovery Only' },
+  { value: 'Pharmacist', label: 'Pharmacist — General Job Discovery Only' },
+  { value: 'Physiotherapist', label: 'Physiotherapist — General Job Discovery Only' },
+  { value: 'Laboratory Technician', label: 'Laboratory Technician — General Job Discovery Only' },
+  { value: 'Other Healthcare Professional', label: 'Other Healthcare Professional — General Discovery' },
+  { value: 'Engineering / Technology', label: 'Engineering / Technology — General Discovery Only' },
+  { value: 'Other Profession', label: 'Other Profession — General Discovery Only' },
+  { value: 'Unknown or Insufficient Information', label: 'Unknown or Insufficient Information' },
+  { value: 'Unknown / Pending Confirmation', label: 'Pending Confirmation' },
+];
+
 const NURSING_SPECIALTIES = [
   'Critical Care & ICU Nursing',
   'Emergency & Trauma Nursing',
@@ -111,7 +127,7 @@ const PROFILE_GROUPS: Array<{ id: ProfileGroup; label: string }> = [
 ];
 
 export function CandidateProfilePage() {
-  const { user, logout } = useAuth();
+  const { user, logout, refreshUser } = useAuth();
   const navigate = useNavigate();
 
   const [activeGroup, setActiveGroup] = useState<ProfileGroup>('personal');
@@ -119,16 +135,16 @@ export function CandidateProfilePage() {
   const [skillCatalog, setSkillCatalog] = useState<SkillOption[]>([]);
   const [credentials, setCredentials] = useState<CredentialSummary[]>([]);
 
-  // Form states grouped clearly
+  // Form states grouped clearly (never invent clinical defaults)
   const [displayName, setDisplayName] = useState('');
-  const [profession, setProfession] = useState('Registered Nurse');
-  const [specialization, setSpecialization] = useState('Critical Care & ICU Nursing');
-  const [yearsExp, setYearsExp] = useState(0);
+  const [profession, setProfession] = useState('Unknown or Insufficient Information');
+  const [specialization, setSpecialization] = useState('');
+  const [yearsExpInput, setYearsExpInput] = useState('');
   const [nationalityIso, setNationalityIso] = useState('IN');
   const [currentCountryIso, setCurrentCountryIso] = useState('IN');
   const [budgetUsd, setBudgetUsd] = useState(2500);
   const [availableWeeks, setAvailableWeeks] = useState(30);
-  const [preferredCountries, setPreferredCountries] = useState<string[]>(['UK', 'DE', 'AE']);
+  const [preferredCountries, setPreferredCountries] = useState<string[]>([]);
   const [summary, setSummary] = useState('');
 
   // Complete IELTS 4-component + OET + German states
@@ -156,17 +172,19 @@ export function CandidateProfilePage() {
   const [deAnnerkennung, setDeAnerkennung] = useState(false);
 
   const [selectedSkills, setSelectedSkills] = useState<string[]>([]);
-  const [degreeTitle, setDegreeTitle] = useState('BSc Nursing (4-Year)');
+  const [degreeTitle, setDegreeTitle] = useState('');
   const [degreeInstitution, setDegreeInstitution] = useState('');
 
   // Inline staged resume upload inside Profile
   const [uploadingResume, setUploadingResume] = useState(false);
   const [stagedResume, setStagedResume] = useState<{
+    profession?: string;
     specialization: string;
-    years_experience: number;
+    years_experience: number | null;
     skills: string[];
+    technical_skills?: string[];
     language_proficiency: Record<string, string | number>;
-    qualifications: Array<{ degree_title: string; duration_years: number }>;
+    qualifications: Array<{ degree_title: string; institution?: string; duration_years: number }>;
   } | null>(null);
 
   const [loading, setLoading] = useState(true);
@@ -187,14 +205,16 @@ export function CandidateProfilePage() {
         setSkillCatalog(skills);
         setCredentials(creds);
         setDisplayName(cleanPersonName(p.display_name));
-        setProfession(p.profession || 'Registered Nurse');
-        setSpecialization(p.specialization || 'General Nursing');
-        setYearsExp(p.years_experience || 0);
+        setProfession(p.profession || 'Unknown or Insufficient Information');
+        setSpecialization(p.specialization || '');
+        setYearsExpInput(
+          p.years_experience === null || p.years_experience === undefined ? '' : String(p.years_experience)
+        );
         setNationalityIso(p.nationality_iso || 'IN');
         setCurrentCountryIso(p.current_country_iso || 'IN');
         setBudgetUsd(p.budget_usd || 2500);
         setAvailableWeeks(p.available_weeks || 30);
-        setPreferredCountries(p.preferred_countries?.length ? p.preferred_countries : ['UK']);
+        setPreferredCountries(p.preferred_countries?.length ? p.preferred_countries : []);
         setSummary(p.summary || '');
 
         const lp = p.language_proficiency || {};
@@ -224,8 +244,11 @@ export function CandidateProfilePage() {
 
         setSelectedSkills(p.skills || []);
         if (p.qualifications?.[0]) {
-          setDegreeTitle(p.qualifications[0].degree_title);
+          setDegreeTitle(p.qualifications[0].degree_title || '');
           setDegreeInstitution(p.qualifications[0].institution || '');
+        } else {
+          setDegreeTitle('');
+          setDegreeInstitution('');
         }
       })
       .catch((err) => {
@@ -274,9 +297,14 @@ export function CandidateProfilePage() {
 
   const applyStagedResumeToForm = () => {
     if (!stagedResume) return;
-    setSpecialization(stagedResume.specialization || specialization);
-    if (stagedResume.years_experience) setYearsExp(stagedResume.years_experience);
-    if (stagedResume.skills.length > 0) setSelectedSkills(stagedResume.skills);
+    if (stagedResume.profession) setProfession(stagedResume.profession);
+    setSpecialization(stagedResume.specialization || '');
+    setYearsExpInput(
+      stagedResume.years_experience === null || stagedResume.years_experience === undefined
+        ? ''
+        : String(stagedResume.years_experience)
+    );
+    setSelectedSkills(stagedResume.skills || []);
     const lp = stagedResume.language_proficiency || {};
     if (lp.IELTS_overall) setIeltsOverall(String(lp.IELTS_overall));
     if (lp.IELTS_listening) setIeltsListening(String(lp.IELTS_listening));
@@ -287,6 +315,7 @@ export function CandidateProfilePage() {
     if (lp.German_CEFR) setGermanCefr(String(lp.German_CEFR));
     if (stagedResume.qualifications?.[0]?.degree_title) {
       setDegreeTitle(stagedResume.qualifications[0].degree_title);
+      setDegreeInstitution(stagedResume.qualifications[0].institution || '');
     }
     setStagedResume(null);
     setStatusMsg('Extracted details loaded into your profile draft. Click Save Profile Changes below to confirm.');
@@ -321,6 +350,9 @@ export function CandidateProfilePage() {
       if (oetWriting.trim()) langPayload.OET_writing = oetWriting.trim().toUpperCase();
       if (oetSpeaking.trim()) langPayload.OET_speaking = oetSpeaking.trim().toUpperCase();
 
+      const parsedYears =
+        yearsExpInput.trim() === '' ? null : Math.max(0, Math.min(50, Number(yearsExpInput)));
+
       const existingQuals = profile?.qualifications || [];
       const updatedQuals =
         degreeTitle.trim()
@@ -340,8 +372,8 @@ export function CandidateProfilePage() {
         body: JSON.stringify({
           display_name: displayName,
           profession,
-          specialization,
-          years_experience: yearsExp,
+          specialization: specialization.trim(),
+          years_experience: Number.isNaN(parsedYears as number) ? null : parsedYears,
           nationality_iso: nationalityIso,
           current_country_iso: currentCountryIso,
           budget_usd: budgetUsd,
@@ -371,6 +403,7 @@ export function CandidateProfilePage() {
         }),
       });
       setProfile(updated);
+      await refreshUser();
       setStatusMsg('Your profile has been saved. Job Match and Country Readiness now use these updated details.');
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to save your profile right now.');
@@ -412,9 +445,23 @@ export function CandidateProfilePage() {
       {/* Profile Overview Summary Strip */}
       <Card className="bg-slate-50/70 flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
         <div className="space-y-0.5 text-xs">
-          <p className="text-sm font-semibold text-[#0a1f3d]">{displayName} — {specialization}</p>
+          <p className="text-sm font-semibold text-[#0a1f3d]">
+            {displayName || 'Your Profile'}
+            {specialization ? ` — ${specialization}` : ''}
+          </p>
           <p className="text-slate-600">
-            {yearsExp} yrs exp • {selectedSkills.length} clinical skills •{' '}
+            {profession} •{' '}
+            {yearsExpInput.trim() === ''
+              ? 'Experience not specified'
+              : Number(yearsExpInput) === 0
+              ? '0 yrs experience'
+              : `${yearsExpInput} yrs exp`}{' '}
+            •{' '}
+            {profession === 'Registered Nurse'
+              ? `${selectedSkills.length} clinical skills • `
+              : (profile?.technical_skills?.length || 0) > 0
+              ? `${profile?.technical_skills?.length} technical skills • `
+              : ''}
             {formatIeltsSummary({
               IELTS_overall: ieltsOverall,
               IELTS_listening: ieltsListening,
@@ -428,6 +475,14 @@ export function CandidateProfilePage() {
         </div>
         <Badge tone="slate">Self-Reported Until Authority Verified</Badge>
       </Card>
+
+      {profession !== 'Registered Nurse' && (
+        <Alert tone="info" title={`Detected / Selected Profession: ${profession}`}>
+          Our personalised healthcare licensing checks, nursing skill recommendations, and country roadmaps currently
+          support <strong>Registered Nurses</strong>. You can keep your general profile details here and still explore
+          available jobs.
+        </Alert>
+      )}
 
       {error && <Alert tone="danger">{error}</Alert>}
       {statusMsg && <Alert tone="success">{statusMsg}</Alert>}
@@ -470,7 +525,7 @@ export function CandidateProfilePage() {
 
               <div>
                 <label htmlFor="prof-role" className="mb-1 block text-xs font-semibold text-slate-700">
-                  Healthcare Role
+                  Profession / Role
                 </label>
                 <select
                   id="prof-role"
@@ -478,9 +533,11 @@ export function CandidateProfilePage() {
                   onChange={(e) => setProfession(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
                 >
-                  <option value="Registered Nurse">Registered Nurse (Validated Coverage)</option>
-                  <option value="Doctor" disabled>Doctor — Planned Expansion</option>
-                  <option value="Pharmacist" disabled>Pharmacist — Planned Expansion</option>
+                  {PROFILE_ROLES.map((r) => (
+                    <option key={r.value} value={r.value}>
+                      {r.label}
+                    </option>
+                  ))}
                 </select>
               </div>
 
@@ -614,41 +671,76 @@ export function CandidateProfilePage() {
         {/* 3. Education & Work Experience */}
         {activeGroup === 'education' && (
           <Card className="space-y-4">
-            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Education &amp; Clinical Experience</h2>
+            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">
+              {profession === 'Registered Nurse' ? 'Education & Clinical Experience' : 'Education & Experience'}
+            </h2>
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label htmlFor="prof-spec" className="mb-1 block text-xs font-semibold text-slate-700">Clinical Specialisation</label>
-                <select
-                  id="prof-spec"
-                  value={specialization}
-                  onChange={(e) => setSpecialization(e.target.value)}
-                  className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
-                >
-                  {NURSING_SPECIALTIES.map((sp) => (
-                    <option key={sp} value={sp}>{sp}</option>
-                  ))}
-                </select>
+                <label htmlFor="prof-spec" className="mb-1 block text-xs font-semibold text-slate-700">
+                  {profession === 'Registered Nurse' ? 'Clinical Specialisation' : 'Primary Field / Specialisation'}
+                </label>
+                {profession === 'Registered Nurse' ? (
+                  <select
+                    id="prof-spec"
+                    value={NURSING_SPECIALTIES.includes(specialization) ? specialization : ''}
+                    onChange={(e) => setSpecialization(e.target.value)}
+                    className="w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="">Not specified</option>
+                    {NURSING_SPECIALTIES.map((sp) => (
+                      <option key={sp} value={sp}>{sp}</option>
+                    ))}
+                  </select>
+                ) : (
+                  <input
+                    id="prof-spec"
+                    value={specialization}
+                    onChange={(e) => setSpecialization(e.target.value)}
+                    placeholder="e.g. AI & Data Science, Cardiology, Not specified"
+                    className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
+                  />
+                )}
               </div>
               <div>
-                <label htmlFor="prof-yrs" className="mb-1 block text-xs font-semibold text-slate-700">Total Years of Clinical Experience</label>
+                <div className="mb-1 flex items-center justify-between">
+                  <label htmlFor="prof-yrs" className="block text-xs font-semibold text-slate-700">
+                    {profession === 'Registered Nurse' ? 'Total Years of Clinical Experience' : 'Years of Work Experience'}
+                  </label>
+                  {yearsExpInput !== '' && (
+                    <button
+                      type="button"
+                      onClick={() => setYearsExpInput('')}
+                      className="text-[11px] font-medium text-teal-800 hover:underline cursor-pointer"
+                    >
+                      Clear to not specified
+                    </button>
+                  )}
+                </div>
                 <input
                   id="prof-yrs"
                   type="number"
                   step="0.5"
                   min={0}
                   max={50}
-                  value={yearsExp}
-                  onChange={(e) => setYearsExp(Number(e.target.value))}
+                  value={yearsExpInput}
+                  placeholder="Not specified (leave blank) or 0 for fresher"
+                  onChange={(e) => setYearsExpInput(e.target.value)}
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm tabular-nums"
                 />
               </div>
               <div>
-                <label htmlFor="prof-deg" className="mb-1 block text-xs font-semibold text-slate-700">Nursing Qualification / Degree</label>
+                <label htmlFor="prof-deg" className="mb-1 block text-xs font-semibold text-slate-700">
+                  {profession === 'Registered Nurse' ? 'Nursing Qualification / Degree' : 'Highest Qualification / Degree'}
+                </label>
                 <input
                   id="prof-deg"
                   value={degreeTitle}
                   onChange={(e) => setDegreeTitle(e.target.value)}
-                  placeholder="e.g. BSc Nursing (4-Year) or GNM Diploma"
+                  placeholder={
+                    profession === 'Registered Nurse'
+                      ? 'e.g. BSc Nursing (4-Year) or GNM Diploma'
+                      : 'e.g. B.Tech in Artificial Intelligence & Data Science'
+                  }
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -658,7 +750,7 @@ export function CandidateProfilePage() {
                   id="prof-inst"
                   value={degreeInstitution}
                   onChange={(e) => setDegreeInstitution(e.target.value)}
-                  placeholder="e.g. College of Nursing"
+                  placeholder="e.g. University or College of Nursing"
                   className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
                 />
               </div>
@@ -670,36 +762,54 @@ export function CandidateProfilePage() {
                 rows={3}
                 value={summary}
                 onChange={(e) => setSummary(e.target.value)}
-                placeholder="Briefly summarize your clinical ward background and career goals..."
+                placeholder="Briefly summarize your background and career goals..."
                 className="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm"
               />
             </div>
           </Card>
         )}
 
-        {/* 4. Clinical Skills */}
+        {/* 4. Skills */}
         {activeGroup === 'skills' && (
-          <Card className="space-y-3">
-            <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Clinical Skills ({selectedSkills.length} selected)</h2>
-            <p className="text-xs text-slate-600">Tap any skill below to add or remove it from your matching profile.</p>
-            <div className="flex flex-wrap gap-2">
-              {skillCatalog.map((sk) => {
-                const active = selectedSkills.includes(sk.name);
-                return (
-                  <button
-                    key={sk.id}
-                    type="button"
-                    aria-pressed={active}
-                    onClick={() => toggleSkill(sk.name)}
-                    className={`min-h-10 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
-                      active ? 'border-teal-700 bg-teal-50 text-teal-950' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
-                    }`}
-                  >
-                    {active ? '✓ ' : '+ '}
-                    {sk.name}
-                  </button>
-                );
-              })}
+          <Card className="space-y-4">
+            {(profile?.technical_skills?.length || 0) > 0 && (
+              <div className="space-y-2 border-b border-slate-200 pb-3">
+                <h2 className="text-base font-semibold text-[#0a1f3d]">
+                  Extracted Technical &amp; Engineering Skills
+                </h2>
+                <div className="flex flex-wrap gap-1.5">
+                  {profile?.technical_skills?.map((s) => (
+                    <Badge key={s} tone="navy">{s}</Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+            <div className="space-y-2">
+              <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">Clinical Skills ({selectedSkills.length} selected)</h2>
+              <p className="text-xs text-slate-600">
+                {profession === 'Registered Nurse'
+                  ? 'Tap any clinical skill below to add or remove it from your matching profile.'
+                  : 'Clinical nursing skill tags apply to Registered Nurse matching. Leave empty if your background is non-nursing.'}
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {skillCatalog.map((sk) => {
+                  const active = selectedSkills.includes(sk.name);
+                  return (
+                    <button
+                      key={sk.id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() => toggleSkill(sk.name)}
+                      className={`min-h-10 rounded-full border px-3.5 py-1.5 text-xs font-medium cursor-pointer transition-colors ${
+                        active ? 'border-teal-700 bg-teal-50 text-teal-950' : 'border-slate-300 bg-white text-slate-600 hover:bg-slate-50'
+                      }`}
+                    >
+                      {active ? '✓ ' : '+ '}
+                      {sk.name}
+                    </button>
+                  );
+                })}
+              </div>
             </div>
           </Card>
         )}
@@ -744,9 +854,19 @@ export function CandidateProfilePage() {
               <div className="space-y-3 rounded-xl border border-amber-300 bg-amber-50/70 p-4 text-xs">
                 <p className="font-semibold text-amber-950">Review Extracted Details Before Applying</p>
                 <p className="text-slate-700">
-                  Specialisation: <strong>{stagedResume.specialization}</strong> • Experience:{' '}
-                  <strong>{stagedResume.years_experience} yrs</strong> • Skills:{' '}
-                  <strong>{stagedResume.skills.slice(0, 6).join(', ')}</strong>
+                  Profession: <strong>{stagedResume.profession || 'Pending Confirmation'}</strong> • Specialisation:{' '}
+                  <strong>{stagedResume.specialization || 'Not specified'}</strong> • Experience:{' '}
+                  <strong>
+                    {stagedResume.years_experience === null || stagedResume.years_experience === undefined
+                      ? 'Not specified'
+                      : `${stagedResume.years_experience} yrs`}
+                  </strong>{' '}
+                  • Skills:{' '}
+                  <strong>
+                    {stagedResume.skills.length > 0
+                      ? stagedResume.skills.slice(0, 6).join(', ')
+                      : stagedResume.technical_skills?.slice(0, 6).join(', ') || 'None detected'}
+                  </strong>
                 </p>
                 <div className="flex flex-wrap gap-2">
                   <Button variant="secondary" size="sm" onClick={applyStagedResumeToForm}>
@@ -793,35 +913,41 @@ export function CandidateProfilePage() {
               </div>
             )}
 
-            <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
-              {[
-                { label: 'Active Home Nursing License', checked: homeLicense, set: setHomeLicense },
-                { label: 'Certificate of Good Standing (CGS)', checked: goodStanding, set: setGoodStanding },
-                { label: 'UK CBT Exam Passed', checked: ukCbt, set: setUkCbt },
-                { label: 'UK Practical OSCE Passed', checked: ukOsce, set: setUkOsce },
-                { label: 'Full UK NMC PIN Held', checked: nmcPin, set: setNmcPin, tip: HEALTHCARE_GLOSSARY.nmcPin },
-                { label: 'UAE DataFlow PSV Cleared', checked: dataflowPsv, set: setDataflowPsv, tip: HEALTHCARE_GLOSSARY.dataflow },
-                { label: 'UAE Prometric CBT Passed', checked: uaePrometric, set: setUaePrometric },
-                { label: 'Dubai DHA Eligibility Held', checked: dhaLic, set: setDhaLic },
-                { label: 'Full German Recognition Held', checked: deAnnerkennung, set: setDeAnerkennung, tip: HEALTHCARE_GLOSSARY.anerkennung },
-              ].map((item) => (
-                <label
-                  key={item.label}
-                  className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
-                    item.checked ? 'border-teal-300 bg-teal-50/70 font-medium text-teal-950' : 'border-slate-200 bg-white'
-                  }`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={item.checked}
-                    onChange={(e) => item.set(e.target.checked)}
-                    className="accent-teal-700"
-                  />
-                  <span className="flex-1">{item.label}</span>
-                  {item.tip && <HelpTip label={item.tip.term} text={item.tip.explanation} />}
-                </label>
-              ))}
-            </div>
+            {profession === 'Registered Nurse' ? (
+              <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3 text-xs">
+                {[
+                  { label: 'Active Home Nursing License', checked: homeLicense, set: setHomeLicense },
+                  { label: 'Certificate of Good Standing (CGS)', checked: goodStanding, set: setGoodStanding },
+                  { label: 'UK CBT Exam Passed', checked: ukCbt, set: setUkCbt },
+                  { label: 'UK Practical OSCE Passed', checked: ukOsce, set: setUkOsce },
+                  { label: 'Full UK NMC PIN Held', checked: nmcPin, set: setNmcPin, tip: HEALTHCARE_GLOSSARY.nmcPin },
+                  { label: 'UAE DataFlow PSV Cleared', checked: dataflowPsv, set: setDataflowPsv, tip: HEALTHCARE_GLOSSARY.dataflow },
+                  { label: 'UAE Prometric CBT Passed', checked: uaePrometric, set: setUaePrometric },
+                  { label: 'Dubai DHA Eligibility Held', checked: dhaLic, set: setDhaLic },
+                  { label: 'Full German Recognition Held', checked: deAnnerkennung, set: setDeAnerkennung, tip: HEALTHCARE_GLOSSARY.anerkennung },
+                ].map((item) => (
+                  <label
+                    key={item.label}
+                    className={`flex items-center gap-2 rounded-xl border px-3 py-2.5 cursor-pointer ${
+                      item.checked ? 'border-teal-300 bg-teal-50/70 font-medium text-teal-950' : 'border-slate-200 bg-white'
+                    }`}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={item.checked}
+                      onChange={(e) => item.set(e.target.checked)}
+                      className="accent-teal-700"
+                    />
+                    <span className="flex-1">{item.label}</span>
+                    {item.tip && <HelpTip label={item.tip.term} text={item.tip.explanation} />}
+                  </label>
+                ))}
+              </div>
+            ) : (
+              <p className="rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-3 text-xs text-slate-600">
+                Nursing licensing declarations (UK NMC, Dubai DHA, German Recognition) appear only when your confirmed role is Registered Nurse.
+              </p>
+            )}
           </Card>
         )}
 

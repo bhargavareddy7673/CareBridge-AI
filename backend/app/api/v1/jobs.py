@@ -252,6 +252,7 @@ def get_matched_jobs_for_candidate(
     search: Optional[str] = None,
     sort_by: str = Query(default="recommended"),
     saved_only: bool = False,
+    recommended_only: bool = False,
     include_flagged: bool = True,
     limit: int = Query(default=25, ge=1, le=200),
     current_user: User = Depends(require_role("candidate")),
@@ -260,6 +261,39 @@ def get_matched_jobs_for_candidate(
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+
+    cand_prof = (profile.profession or "").strip() or "Unknown / Pending Confirmation"
+    personalized_supported = cand_prof == "Registered Nurse"
+    scope_notice = (
+        None
+        if personalized_supported
+        else (
+            f"Detected profession: {cand_prof}. Our personalised healthcare career planning currently supports "
+            "Registered Nurses. You can still explore available job opportunities."
+        )
+    )
+
+    if recommended_only and not personalized_supported:
+        return {
+            "candidate_display_name": profile.display_name,
+            "candidate_profession": cand_prof,
+            "personalized_recommendations_available": False,
+            "scope_notice": scope_notice,
+            "total_evaluated": 0,
+            "saved_job_ids": [],
+            "timings_ms": {"semantic_ms": 0.0, "tfidf_ms": 0.0},
+            "search_meta": {
+                "query": (search or "").strip(),
+                "interpreted_terms": [],
+                "corrected_terms": {},
+                "unsupported_role_detected": cand_prof,
+                "match_mode": "profession_out_of_scope",
+                "did_you_mean": [],
+                "related_specialties": [],
+                "unfiltered_search_count": 0,
+            },
+            "results": [],
+        }
 
     saved_ids = {
         s.job_id
@@ -302,7 +336,7 @@ def get_matched_jobs_for_candidate(
         m["search_relevance"] = search_scores.get(m["job_id"], 0.0)
 
     sb = (sort_by or "recommended").strip().lower()
-    rank_map = {"ELIGIBLE": 0, "PARTIALLY_ELIGIBLE_PENDING": 1, "UNKNOWN": 2, "INELIGIBLE": 3}
+    rank_map = {"ELIGIBLE": 0, "PARTIALLY_ELIGIBLE_PENDING": 1, "UNKNOWN": 2, "INELIGIBLE": 3, "ASSESSMENT_UNAVAILABLE": 4}
     if sb == "match_desc":
         matches.sort(key=lambda m: float(m.get("semantic_score") or 0), reverse=True)
     elif sb == "experience_asc":
@@ -310,19 +344,25 @@ def get_matched_jobs_for_candidate(
     elif sb == "salary_desc":
         matches.sort(key=lambda m: (_salary_sort_value(m.get("salary_range", "")), float(m.get("semantic_score") or 0)), reverse=True)
     elif sb == "eligible_first":
-        matches.sort(key=lambda m: (rank_map.get(m.get("eligibility_status", ""), 4), -float(m.get("semantic_score") or 0)))
+        matches.sort(key=lambda m: (rank_map.get(m.get("eligibility_status", ""), 5), -float(m.get("semantic_score") or 0)))
     elif search and search.strip():
         # Prioritize exact and relevant search matches when searching under Recommended sort
         matches.sort(
             key=lambda m: (
                 -float(m.get("search_relevance") or 0),
-                rank_map.get(m.get("eligibility_status", ""), 4),
+                rank_map.get(m.get("eligibility_status", ""), 5),
                 -float(m.get("semantic_score") or 0),
             )
         )
 
+    for m in matches:
+        m["is_recommended_for_profile"] = personalized_supported
+
     return {
         "candidate_display_name": profile.display_name,
+        "candidate_profession": cand_prof,
+        "personalized_recommendations_available": personalized_supported,
+        "scope_notice": scope_notice,
         "total_evaluated": len(matches),
         "saved_job_ids": sorted(saved_ids),
         "timings_ms": timings,
@@ -447,14 +487,14 @@ def search_candidates_for_employer(
     elif emp:
         target_job = db.query(Job).filter(Job.organization_id == emp.organization_id).first()
 
-    q = db.query(ProfessionalProfile)
+    q = db.query(ProfessionalProfile).filter(ProfessionalProfile.profession == "Registered Nurse")
     if current_user.is_demo:
         # Isolate public demo accounts from viewing real registered users' profiles
         q = q.filter(ProfessionalProfile.is_synthetic.is_(True))
     if specialty:
         q = q.filter(ProfessionalProfile.specialization.ilike(f"%{specialty}%"))
     if min_experience is not None:
-        q = q.filter(ProfessionalProfile.years_experience >= min_experience)
+        q = q.filter(ProfessionalProfile.years_experience.isnot(None), ProfessionalProfile.years_experience >= min_experience)
     profiles = q.limit(120).all()
 
     job_dict = job_to_dict(target_job) if target_job else {

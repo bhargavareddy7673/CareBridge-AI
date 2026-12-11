@@ -1,6 +1,7 @@
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
@@ -10,15 +11,63 @@ from app.models import (
     Application,
     ApplicationHistory,
     Employer,
+    ExternalTrackedApplication,
     Job,
+    LiveVacancy,
     ProfessionalProfile,
     User,
 )
 from app.schemas.job import ApplicationCreateRequest, ApplicationStatusUpdateRequest
+from app.services.live_providers.base import sanitize_plain_text, validate_http_url
 from app.services.matching_engine import match_candidate_to_jobs
 from app.services.profile_serializer import job_to_dict, profile_to_state
 
 router = APIRouter(prefix="/applications", tags=["Application Tracking System"])
+
+EXTERNAL_ALLOWED_STATUSES = {
+    "Applied externally",
+    "Following up",
+    "Interview invited",
+    "Offer received",
+    "Withdrawn",
+    "Not selected",
+}
+
+
+class ExternalApplicationCreateRequest(BaseModel):
+    live_vacancy_id: Optional[int] = None
+    external_title: str = Field(..., min_length=3, max_length=240)
+    employer_name: str = Field(default="", max_length=200)
+    country_iso: str = Field(default="UK", max_length=8)
+    jurisdiction_code: str = Field(default="UK-NMC", max_length=32)
+    external_url: str = Field(default="", max_length=512)
+    source_provider: str = Field(default="External Portal", max_length=64)
+    status: str = Field(default="Applied externally", max_length=40)
+    notes: str = Field(default="", max_length=2000)
+
+
+class ExternalApplicationUpdateRequest(BaseModel):
+    status: str = Field(..., max_length=40)
+    notes: Optional[str] = Field(default=None, max_length=2000)
+
+
+def _serialize_external_application(item: ExternalTrackedApplication) -> Dict[str, Any]:
+    return {
+        "id": item.id,
+        "live_vacancy_id": item.live_vacancy_id,
+        "external_title": item.external_title,
+        "employer_name": item.employer_name,
+        "country_iso": item.country_iso,
+        "jurisdiction_code": item.jurisdiction_code,
+        "external_url": item.external_url,
+        "source_provider": item.source_provider,
+        "status": item.status,
+        "notes": item.notes,
+        "is_self_reported": True,
+        "tracking_disclaimer": "Self-reported external application log — status updates are recorded by you, not confirmed by the external recruiter.",
+        "applied_at": item.applied_at.isoformat() if item.applied_at else "",
+        "updated_at": item.updated_at.isoformat() if item.updated_at else "",
+    }
 
 
 def _serialize_application(app_obj: Application) -> Dict[str, Any]:
@@ -70,13 +119,21 @@ def apply_to_job(
     if job.status != "open":
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Vacancy is not accepting applications (status: " + job.status + ").")
 
+    job_dict = job_to_dict(job)
+    required_role = (job_dict.get("professional_role") or "Registered Nurse").strip()
+    if required_role == "Registered Nurse" and (profile.profession or "").strip() != "Registered Nurse":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Applications for Registered Nurse positions require a confirmed Registered Nurse profile.",
+        )
+
     existing = db.query(Application).filter(
         Application.job_id == job.id, Application.profile_id == profile.id
     ).first()
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="You have already applied to this vacancy.")
 
-    matches, _ = match_candidate_to_jobs(profile_to_state(profile), [job_to_dict(job)], include_tfidf=False)
+    matches, _ = match_candidate_to_jobs(profile_to_state(profile), [job_dict], include_tfidf=False)
     eval_res = matches[0]
 
     app_obj = Application(
@@ -143,6 +200,121 @@ def list_employer_applications(
         q = q.filter(ProfessionalProfile.is_synthetic.is_(True))
     apps = q.order_by(Application.updated_at.desc()).all()
     return [_serialize_application(a) for a in apps]
+
+
+@router.get("/external")
+def list_external_tracked_applications(
+    current_user: User = Depends(require_role("candidate")),
+    db: Session = Depends(get_db),
+) -> List[Dict[str, Any]]:
+    profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
+    if not profile:
+        return []
+    rows = (
+        db.query(ExternalTrackedApplication)
+        .filter(ExternalTrackedApplication.profile_id == profile.id)
+        .order_by(ExternalTrackedApplication.updated_at.desc())
+        .all()
+    )
+    return [_serialize_external_application(r) for r in rows]
+
+
+@router.post("/external", status_code=status.HTTP_201_CREATED)
+def record_external_application(
+    payload: ExternalApplicationCreateRequest,
+    request: Request,
+    current_user: User = Depends(require_role("candidate")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
+    if not profile:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+
+    clean_status = payload.status if payload.status in EXTERNAL_ALLOWED_STATUSES else "Applied externally"
+    safe_url = validate_http_url(payload.external_url) if payload.external_url.strip() else ""
+    if payload.external_url.strip() and not safe_url:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="External job link must start with http:// or https://.",
+        )
+
+    if payload.live_vacancy_id:
+        lv = db.query(LiveVacancy).filter(LiveVacancy.id == payload.live_vacancy_id).first()
+        if not lv:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Referenced live vacancy not found.")
+        existing = (
+            db.query(ExternalTrackedApplication)
+            .filter(
+                ExternalTrackedApplication.profile_id == profile.id,
+                ExternalTrackedApplication.live_vacancy_id == payload.live_vacancy_id,
+            )
+            .first()
+        )
+        if existing:
+            return _serialize_external_application(existing)
+
+    row = ExternalTrackedApplication(
+        profile_id=profile.id,
+        live_vacancy_id=payload.live_vacancy_id,
+        external_title=sanitize_plain_text(payload.external_title, max_len=240),
+        employer_name=sanitize_plain_text(payload.employer_name, max_len=200),
+        country_iso=payload.country_iso.strip().upper()[:8] or "UK",
+        jurisdiction_code=payload.jurisdiction_code.strip().upper()[:32] or "UK-NMC",
+        external_url=safe_url,
+        source_provider=sanitize_plain_text(payload.source_provider, max_len=64) or "External Portal",
+        status=clean_status,
+        notes=sanitize_plain_text(payload.notes, max_len=1600),
+        is_self_reported=True,
+    )
+    db.add(row)
+    db.commit()
+    db.refresh(row)
+    record_audit_log(
+        db,
+        action="EXTERNAL_APPLICATION_LOGGED",
+        resource_type="external_application",
+        resource_id=str(row.id),
+        user_id=current_user.id,
+        details={"source_provider": row.source_provider},
+        ip_address=request.client.host if request.client else "local",
+    )
+    return _serialize_external_application(row)
+
+
+@router.patch("/external/{ext_app_id}")
+def update_external_application(
+    ext_app_id: int,
+    payload: ExternalApplicationUpdateRequest,
+    current_user: User = Depends(require_role("candidate")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
+    row = db.query(ExternalTrackedApplication).filter(ExternalTrackedApplication.id == ext_app_id).first()
+    if not row or not profile or row.profile_id != profile.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tracked external application not found.")
+    if payload.status not in EXTERNAL_ALLOWED_STATUSES:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Unsupported status value.")
+    row.status = payload.status
+    if payload.notes is not None:
+        row.notes = sanitize_plain_text(payload.notes, max_len=1600)
+    db.commit()
+    db.refresh(row)
+    return _serialize_external_application(row)
+
+
+@router.delete("/external/{ext_app_id}", status_code=status.HTTP_200_OK)
+def delete_external_application(
+    ext_app_id: int,
+    current_user: User = Depends(require_role("candidate")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
+    row = db.query(ExternalTrackedApplication).filter(ExternalTrackedApplication.id == ext_app_id).first()
+    if not row or not profile or row.profile_id != profile.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Tracked external application not found.")
+    db.delete(row)
+    db.commit()
+    return {"status": "deleted", "id": ext_app_id}
 
 
 @router.get("/{application_id}")

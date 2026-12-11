@@ -23,9 +23,15 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     role: str
+    profession: Optional[str] = None
     is_active: bool
     is_demo: bool
     created_at: datetime
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(min_length=1, max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
 
 
 class TokenResponse(BaseModel):

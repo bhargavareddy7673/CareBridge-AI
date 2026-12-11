@@ -83,7 +83,7 @@ export function AuthPage() {
           Sign In or Explore Interactive Demo
         </h1>
         <p className="text-sm text-slate-600">
-          Sign in to your CareBridge AI workspace, create an account, or test the platform using sample Healthcare Professional and Employer accounts.
+          Sign in to your CareBridge AI workspace, create an account, or test the platform using sample Candidate and Employer accounts.
         </p>
       </div>
 
@@ -155,7 +155,7 @@ export function AuthPage() {
                       onChange={(e) => setRole(e.target.value as 'candidate' | 'employer')}
                       className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-slate-900"
                     >
-                      <option value="candidate">Healthcare Professional</option>
+                      <option value="candidate">Candidate</option>
                       <option value="employer">Employer / Recruiter</option>
                     </select>
                   </div>
@@ -264,7 +264,7 @@ export function AuthPage() {
             <Badge tone="amber">Sample Data</Badge>
           </div>
           <p className="text-xs leading-relaxed text-slate-600">
-            Explore CareBridge AI right away using sample Healthcare Professional and Employer accounts. Sample accounts
+            Explore CareBridge AI right away using sample Candidate and Employer accounts. Sample accounts
             are kept strictly separate from real user profiles and administrator controls.
           </p>
 
@@ -277,7 +277,7 @@ export function AuthPage() {
                 <div className="space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={demo.role === 'admin' ? 'navy' : demo.role === 'employer' ? 'teal' : 'emerald'}>
-                      {demo.role === 'candidate' ? 'HEALTHCARE PROFESSIONAL' : demo.role.toUpperCase()}
+                      {demo.role === 'candidate' ? 'CANDIDATE DEMO' : demo.role.toUpperCase()}
                     </Badge>
                     <p className="text-sm font-semibold text-slate-900">
                       {demo.label

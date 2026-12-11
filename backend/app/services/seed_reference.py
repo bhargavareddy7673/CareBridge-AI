@@ -3,6 +3,7 @@ from typing import Dict, List, Tuple
 
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.security import hash_password
 from app.models import (
     Application,
@@ -29,10 +30,27 @@ from app.models import (
     User,
 )
 
-REVIEW_DATE = "2026-12-08"
-WHO_SAFEGUARD_URL = "https://www.who.int/publications/i/item/9789240069787"
+REVIEW_DATE = "2026-12-10"
+WHO_SAFEGUARD_URL = "https://www.who.int/news-room/questions-and-answers/item/who-health-workforce-support-and-safeguards-list"
+WHO_SAFEGUARD_2023_URL = "https://www.who.int/publications/i/item/9789240069787"
 WHO_CODE_URL = "https://www.who.int/teams/health-workforce/migration"
 WORLDBANK_URL = "https://data.worldbank.org/indicator/SH.MED.NUMW.P3"
+
+# WHO 2026 Health Workforce Support and Safeguards List update (36 countries meeting 2026 thresholds)
+WHO_SAFEGUARD_2026_ISOS = {
+    # WHO African Region (27)
+    "AO", "BJ", "BF", "BI", "CM", "CF", "TD", "CD", "GQ", "ER", "ET", "GA",
+    "GN", "GW", "LR", "MG", "ML", "MR", "MZ", "NE", "NG", "RW", "SN", "SL",
+    "SS", "TZ", "TG",
+    # WHO Eastern Mediterranean Region (5)
+    "AF", "DJ", "SO", "SD", "YE",
+    # WHO Western Pacific Region (2)
+    "PG", "SB",
+    # WHO Region of the Americas (1)
+    "HT",
+    # WHO South-East Asia Region (1)
+    "TL",
+}
 
 NMC_OVERSEAS_URL = "https://www.nmc.org.uk/registration/joining-the-register/register-nurse-midwife/trained-outside-uk/"
 NMC_FEES_URL = "https://www.nmc.org.uk/registration/joining-the-register/register-nurse-midwife/trained-outside-uk/fees/"
@@ -209,24 +227,36 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
             counts["roles"] += 1
         role_map[r_name] = role
 
-    # 2. Countries (WHO 2023 Safeguard List + Core Destinations/Sources)
+    # 2. Countries (WHO 2026 Active Safeguard List + Historical 2023 List + Core Destinations/Sources)
     country_map: Dict[str, Country] = {}
     for iso, name, region in WHO_SAFEGUARD_2023:
+        in_2026 = iso in WHO_SAFEGUARD_2026_ISOS
         c = db.query(Country).filter(Country.iso_code == iso).first()
         if not c:
             c = Country(
                 iso_code=iso,
                 name=name,
-                who_safeguard_listed=True,
+                who_safeguard_listed=in_2026,
+                who_safeguard_2023=True,
+                who_safeguard_2026=in_2026,
                 who_region=region,
-                workforce_density_per_10k=18.0,  # Representative threshold context (<49 per 10k per WHO 2023 inclusion rule)
-                uhc_index=44.0,  # Representative threshold context (<55 per WHO 2023 inclusion rule)
+                workforce_density_per_10k=18.0,  # Representative threshold context (<49 per 10k)
+                uhc_index=44.0,  # Representative threshold context (<55 UHC index)
                 data_source_url=WHO_SAFEGUARD_URL,
+                workforce_source_label="WHO Safeguards Reference (2023/2026)",
                 review_date=REVIEW_DATE,
             )
             db.add(c)
             db.flush()
             counts["countries"] += 1
+        else:
+            # Synchronize WHO 2026 update cleanly while preserving historical 2023 flag
+            c.who_safeguard_2023 = True
+            c.who_safeguard_2026 = in_2026
+            c.who_safeguard_listed = in_2026
+            if not c.workforce_source_label:
+                c.workforce_source_label = "WHO Safeguards Reference (2023/2026)"
+            c.review_date = REVIEW_DATE
         country_map[iso] = c
 
     for iso, name, region, density, uhc in NON_SAFEGUARD_COUNTRIES:
@@ -236,10 +266,13 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
                 iso_code=iso,
                 name=name,
                 who_safeguard_listed=False,
+                who_safeguard_2023=False,
+                who_safeguard_2026=False,
                 who_region=region,
                 workforce_density_per_10k=density,
                 uhc_index=uhc,
                 data_source_url=WORLDBANK_URL,
+                workforce_source_label="World Bank / WHO NHWA Benchmark",
                 review_date=REVIEW_DATE,
             )
             db.add(c)
@@ -718,48 +751,75 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
             counts["requirements"] += 1
 
     # 5. Ethical Recruitment Rules
-    if db.query(EthicalRecruitmentRule).count() == 0:
-        rules = [
+    who_rule_title = "WHO Health Workforce Support & Safeguards List (2026: 36 Countries; 2023 Baseline: 55 Countries)"
+    who_rule_guidance = (
+        "Organizations must NOT conduct active international recruitment campaigns targeting the 36 countries "
+        "on the current WHO Safeguards List (2026, adjusted from 55 countries in 2023; 19 countries including Ghana, "
+        "Pakistan, Bangladesh, Nepal, Uganda, Zambia, and Zimbabwe exited in 2026) unless supported by an official "
+        "government-to-government health workforce partnership. However, individual professionals retain their "
+        "autonomous right to seek employment independently."
+    )
+    existing_who_rule = (
+        db.query(EthicalRecruitmentRule)
+        .filter(EthicalRecruitmentRule.rule_type == "WHO_SAFEGUARD_ACTIVE_RECRUITMENT")
+        .first()
+    )
+    if existing_who_rule:
+        existing_who_rule.title = who_rule_title
+        existing_who_rule.guidance_text = who_rule_guidance
+        existing_who_rule.source_url = WHO_SAFEGUARD_URL
+        existing_who_rule.review_date = REVIEW_DATE
+    else:
+        db.add(
             EthicalRecruitmentRule(
                 country_code="GLOBAL",
                 rule_type="WHO_SAFEGUARD_ACTIVE_RECRUITMENT",
                 severity="warning",
-                title="WHO Health Workforce Support & Safeguards List (2023)",
-                guidance_text=(
-                    "Organizations must NOT conduct active international recruitment campaigns targeting the 55 countries "
-                    "on the WHO Safeguards List 2023 unless supported by an official government-to-government health workforce partnership. "
-                    "However, individual professionals retain their autonomous right to seek employment independently."
-                ),
+                title=who_rule_title,
+                guidance_text=who_rule_guidance,
                 source_url=WHO_SAFEGUARD_URL,
                 review_date=REVIEW_DATE,
+            )
+        )
+
+    default_other_rules = [
+        EthicalRecruitmentRule(
+            country_code="GLOBAL",
+            rule_type="NON_DISCRIMINATION_SAFEGUARD",
+            severity="critical",
+            title="Non-Discrimination & Individual Mobility Principle",
+            guidance_text=(
+                "WHO safeguards apply to active recruitment practices by employers and agencies — NEVER to penalize, "
+                "rank down, or auto-reject individual candidates based on nationality or country of origin."
             ),
-            EthicalRecruitmentRule(
-                country_code="GLOBAL",
-                rule_type="NON_DISCRIMINATION_SAFEGUARD",
-                severity="critical",
-                title="Non-Discrimination & Individual Mobility Principle",
-                guidance_text=(
-                    "WHO safeguards apply to active recruitment practices by employers and agencies — NEVER to penalize, "
-                    "rank down, or auto-reject individual candidates based on nationality or country of origin."
-                ),
-                source_url=WHO_CODE_URL,
-                review_date=REVIEW_DATE,
+            source_url=WHO_CODE_URL,
+            review_date=REVIEW_DATE,
+        ),
+        EthicalRecruitmentRule(
+            country_code="UK",
+            rule_type="CODE_OF_PRACTICE",
+            severity="info",
+            title="UK Code of Practice Alignment with WHO Safeguards",
+            guidance_text=(
+                "UK NHS & ethical healthcare recruiters adhere to red/amber country guidance consistent with the WHO Global Code "
+                "and prohibit charging recruitment fees to candidates."
             ),
-            EthicalRecruitmentRule(
-                country_code="UK",
-                rule_type="CODE_OF_PRACTICE",
-                severity="info",
-                title="UK Code of Practice Alignment with WHO Safeguards",
-                guidance_text=(
-                    "UK NHS & ethical healthcare recruiters adhere to red/amber country guidance consistent with the WHO Global Code "
-                    "and prohibit charging recruitment fees to candidates."
-                ),
-                source_url=WHO_CODE_URL,
-                review_date=REVIEW_DATE,
-            ),
-        ]
-        db.add_all(rules)
-        db.flush()
+            source_url=WHO_CODE_URL,
+            review_date=REVIEW_DATE,
+        ),
+    ]
+    for rule in default_other_rules:
+        exists = (
+            db.query(EthicalRecruitmentRule)
+            .filter(
+                EthicalRecruitmentRule.rule_type == rule.rule_type,
+                EthicalRecruitmentRule.country_code == rule.country_code,
+            )
+            .first()
+        )
+        if not exists:
+            db.add(rule)
+    db.flush()
 
     # 6. Fraud Risk Indicators
     for code, title, desc, weight, pattern in FRAUD_INDICATORS:
@@ -786,7 +846,14 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
         skill_map[s_name] = sk
 
     # 8. Demo Users, Organizations, Profiles, and Curated Jobs
-    def ensure_user(email: str, password: str, full_name: str, role_name: str) -> Tuple[User, bool]:
+    def ensure_user(
+        email: str,
+        password: str,
+        full_name: str,
+        role_name: str,
+        *,
+        is_demo: bool = True,
+    ) -> Tuple[User, bool]:
         u = db.query(User).filter(User.email == email).first()
         if u:
             return u, False
@@ -796,7 +863,7 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
             full_name=full_name,
             role_id=role_map[role_name].id,
             is_active=True,
-            is_demo=True,
+            is_demo=is_demo,
         )
         db.add(u)
         db.flush()
@@ -1095,12 +1162,14 @@ def seed_reference_data(db: Session) -> Dict[str, int]:
         db.add(susp_job)
         db.flush()
 
-    # Admin Demo
+    # Initial Administrator (configurable via ADMIN_EMAIL & ADMIN_INITIAL_PASSWORD)
+    app_settings = get_settings()
     ensure_user(
-        "admin@carebridge.ai",
-        "DemoAdmin2026!",
-        "CareBridge Platform Admin (Demo)",
+        app_settings.ADMIN_EMAIL.strip().lower(),
+        app_settings.ADMIN_INITIAL_PASSWORD,
+        "CareBridge Platform Administrator" if app_settings.is_production else "CareBridge Platform Admin (Demo)",
         "admin",
+        is_demo=not app_settings.is_production,
     )
 
     # Seed one sample application for Ananya so ATS & Employer Review work immediately

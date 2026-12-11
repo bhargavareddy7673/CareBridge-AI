@@ -5,14 +5,27 @@ def _login(client, email: str, password: str) -> str:
 
 
 def test_who_safeguards_ethical_policy_non_discriminatory(client):
-    # Ghana is on WHO 2023 Safeguards List -> employer warning, but explicitly protects individual applicants
-    gh_res = client.get("/api/v1/trust/ethics/overview?source_country_iso=GH").json()
-    assert gh_res["safeguard_list_count"] == 55
-    assert gh_res["active_recruitment_warning"] is True
-    assert len(gh_res["warnings"]) == 1
-    assert "retain the right" in gh_res["warnings"][0]["individual_rights_note"]
+    # Default active 2026 list contains 36 countries (Nigeria active; Ghana exited 2026 vs 2023)
+    ng_2026 = client.get("/api/v1/trust/ethics/overview?source_country_iso=NG").json()
+    assert ng_2026["safeguard_list_count"] == 36
+    assert ng_2026["safeguard_list_2026_count"] == 36
+    assert ng_2026["safeguard_list_2023_count"] == 55
+    assert len(ng_2026["removed_in_2026"]) == 19
+    assert ng_2026["active_recruitment_warning"] is True
+    assert len(ng_2026["warnings"]) == 1
+    assert "retain the right" in ng_2026["warnings"][0]["individual_rights_note"]
 
-    # India is not on the 55-country list
+    # Ghana exited the 2026 Safeguards List, but still shows non-discrimination guidance under historical 2023 view
+    gh_2026 = client.get("/api/v1/trust/ethics/overview?source_country_iso=GH").json()
+    assert gh_2026["active_recruitment_warning"] is False
+    assert gh_2026["exited_2026_notice"] is not None
+
+    gh_2023 = client.get("/api/v1/trust/ethics/overview?source_country_iso=GH&list_version=2023").json()
+    assert gh_2023["safeguard_list_count"] == 55
+    assert gh_2023["active_recruitment_warning"] is True
+    assert "retain the right" in gh_2023["warnings"][0]["individual_rights_note"]
+
+    # India is not on either list
     in_res = client.get("/api/v1/trust/ethics/overview?source_country_iso=IN").json()
     assert in_res["active_recruitment_warning"] is False
 

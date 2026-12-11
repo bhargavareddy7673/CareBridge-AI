@@ -6,6 +6,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.rate_limit import rate_limit_auth
 from app.core.security import (
@@ -25,6 +26,7 @@ from app.models import (
     User,
 )
 from app.schemas.auth import (
+    ChangePasswordRequest,
     DemoAccountOut,
     LoginRequest,
     RegisterRequest,
@@ -36,11 +38,14 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 
 def _to_user_out(user: User) -> UserOut:
+    role_name = user.role.name if user.role else "candidate"
+    profession = user.profile.profession if (role_name == "candidate" and user.profile) else None
     return UserOut(
         id=user.id,
         email=user.email,
         full_name=user.full_name,
-        role=user.role.name if user.role else "candidate",
+        role=role_name,
+        profession=profession,
         is_active=user.is_active,
         is_demo=user.is_demo,
         created_at=user.created_at,
@@ -86,7 +91,10 @@ def register(
             display_name=user.full_name,
             nationality_country_id=country.id if country else None,
             current_country_id=country.id if country else None,
-            preferred_countries_json=json.dumps(["UK", "DE", "AE"]),
+            profession="Unknown / Pending Confirmation",
+            specialization="",
+            years_experience=None,
+            preferred_countries_json=json.dumps([]),
             is_synthetic=False,
         )
         db.add(profile)
@@ -168,6 +176,8 @@ def me(current_user: User = Depends(get_current_user)):
 @router.get("/demo-accounts", response_model=List[DemoAccountOut])
 def get_demo_accounts():
     """Return clearly labeled synthetic demonstration accounts for candidate and employer sandbox exploration."""
+    if not get_settings().ENABLE_PUBLIC_DEMO_ACCOUNTS:
+        return []
     return [
         DemoAccountOut(
             role="candidate",
@@ -178,10 +188,10 @@ def get_demo_accounts():
         ),
         DemoAccountOut(
             role="candidate",
-            label="Healthcare Professional — Grace Mensah (ER RN, Ghana — WHO Safeguard Context)",
+            label="Healthcare Professional — Grace Mensah (ER RN, Ghana — Historical 2023 / 2026 Safeguards)",
             email="grace.mensah@demo.carebridge.ai",
             password="DemoNurse2026!",
-            description="Synthetic RN profile demonstrating ethical mobility protections alongside WHO Safeguards List guidance.",
+            description="Synthetic RN profile demonstrating ethical mobility protections alongside the WHO Safeguards 2023 -> 2026 transition (Ghana exited the active 2026 list).",
         ),
         DemoAccountOut(
             role="employer",
@@ -198,6 +208,47 @@ def get_demo_accounts():
             description="Synthetic Dubai DHA employer sandbox illustrating UAE jurisdiction-specific licensing requirements.",
         ),
     ]
+
+
+@router.post("/change-password", status_code=status.HTTP_200_OK)
+def change_password(
+    payload: ChangePasswordRequest,
+    request: Request,
+    _: None = Depends(rate_limit_auth),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    """Rotate password for authenticated non-sandbox accounts and administrators."""
+    role_name = current_user.role.name if current_user.role else "candidate"
+    if current_user.is_demo and role_name != "admin":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Shared candidate and employer sample sandbox passwords cannot be modified.",
+        )
+    if not verify_password(payload.current_password, current_user.password_hash):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Current password is incorrect.",
+        )
+    if payload.current_password == payload.new_password:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="New password must differ from the current password.",
+        )
+    current_user.password_hash = hash_password(payload.new_password)
+    if role_name == "admin":
+        current_user.is_demo = False
+    db.commit()
+    record_audit_log(
+        db,
+        action="PASSWORD_ROTATED",
+        resource_type="user",
+        resource_id=str(current_user.id),
+        user_id=current_user.id,
+        details={"role": role_name},
+        ip_address=request.client.host if request.client else "local",
+    )
+    return {"status": "updated", "message": "Password rotated successfully."}
 
 
 @router.delete("/me", status_code=status.HTTP_200_OK)

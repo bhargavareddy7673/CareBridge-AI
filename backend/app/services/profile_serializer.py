@@ -82,6 +82,14 @@ def normalize_facility_type(org_type: str) -> str:
 
 def profile_to_state(profile: ProfessionalProfile) -> Dict[str, Any]:
     """Convert a ProfessionalProfile ORM entity to a canonical dictionary for AI engines."""
+    extracted_raw = json.loads(profile.resume_extracted_json or "{}")
+    if profile.years_experience is None:
+        exp_status = "not_specified"
+    elif float(profile.years_experience) == 0.0 and not profile.experiences:
+        exp_status = "none_stated"
+    else:
+        exp_status = "specified"
+
     return {
         "profile_id": profile.id,
         "display_name": profile.display_name,
@@ -96,7 +104,9 @@ def profile_to_state(profile: ProfessionalProfile) -> Dict[str, Any]:
             profile.current_country and profile.current_country.who_safeguard_listed
         ),
         "profession": profile.profession,
+        "domain_supported_for_licensing": profile.profession == "Registered Nurse",
         "years_experience": profile.years_experience,
+        "experience_status": exp_status,
         "specialization": profile.specialization,
         "summary": profile.summary,
         "budget_usd": profile.budget_usd,
@@ -106,6 +116,8 @@ def profile_to_state(profile: ProfessionalProfile) -> Dict[str, Any]:
         "exam_status": json.loads(profile.exam_status_json or "{}"),
         "registration_status": json.loads(profile.registration_status_json or "{}"),
         "skills": [ps.skill.name for ps in profile.skills if ps.skill],
+        "technical_skills": extracted_raw.get("technical_skills", []) if isinstance(extracted_raw, dict) else [],
+        "general_skills": extracted_raw.get("general_skills", []) if isinstance(extracted_raw, dict) else [],
         "qualifications": [
             {
                 "id": q.id,
@@ -144,7 +156,7 @@ def profile_to_state(profile: ProfessionalProfile) -> Dict[str, Any]:
             for e in profile.experiences
         ],
         "resume_reviewed": profile.resume_reviewed,
-        "resume_extracted": json.loads(profile.resume_extracted_json or "{}"),
+        "resume_extracted": extracted_raw,
         "is_synthetic": profile.is_synthetic,
     }
 

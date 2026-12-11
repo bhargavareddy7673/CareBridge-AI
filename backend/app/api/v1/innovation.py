@@ -51,6 +51,24 @@ def optimize_pathway(
     weeks = payload.available_weeks
 
     if current_user.role and current_user.role.name == "candidate" and current_user.profile:
+        prof_name = (current_user.profile.profession or "").strip() or "Unknown / Pending Confirmation"
+        if prof_name != "Registered Nurse":
+            return {
+                "assessment_supported": False,
+                "profession": prof_name,
+                "jurisdiction_code": payload.target_jurisdiction_code or "",
+                "target_milestone": "",
+                "feasible_any": False,
+                "infeasibility_reason": (
+                    "Our personalised healthcare career planning currently supports Registered Nurses. "
+                    "You can still explore available job opportunities."
+                ),
+                "recommended_lowest_cost": "",
+                "recommended_shortest_time": "",
+                "recommended_balanced": "",
+                "pathways": [],
+                "transparency_note": "No nursing career roadmap was generated because your current profile profession is outside Registered Nursing.",
+            }
         state = profile_to_state(current_user.profile)
         if completed is None:
             elig = evaluate_jurisdiction_eligibility(
@@ -81,6 +99,17 @@ def get_digital_twin_baseline(
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
     state = profile_to_state(profile)
+    if (profile.profession or "").strip() != "Registered Nurse":
+        return {
+            "assessment_supported": False,
+            "profession": profile.profession,
+            "scope_message": (
+                "Our personalised healthcare career planning currently supports Registered Nurses. "
+                "You can still explore available job opportunities."
+            ),
+            "profile": state,
+            "eligibility_matrix": [],
+        }
     jurisdictions = [
         ("UK", "UK-NMC"),
         ("DE", "DE-FED"),
@@ -91,6 +120,9 @@ def get_digital_twin_baseline(
     ]
     eligibility_matrix = [evaluate_jurisdiction_eligibility(state, c, j) for c, j in jurisdictions]
     return {
+        "assessment_supported": True,
+        "profession": profile.profession,
+        "scope_message": None,
         "profile": state,
         "eligibility_matrix": eligibility_matrix,
     }
@@ -106,6 +138,16 @@ def simulate_digital_twin(
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+    if profile.profession != "Registered Nurse":
+        return {
+            "assessment_supported": False,
+            "is_simulation": False,
+            "profession": profile.profession,
+            "scope_message": (
+                "Career simulation currently models Registered Nurse licensing pathways only. "
+                "No nursing simulation was generated for your current profile."
+            ),
+        }
 
     result = run_digital_twin_simulation(db, profile, mutations)
     record_audit_log(
@@ -130,6 +172,16 @@ def save_scenario(
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
+    if profile.profession != "Registered Nurse":
+        return {
+            "assessment_supported": False,
+            "is_simulation": False,
+            "profession": profile.profession,
+            "scope_message": (
+                "Career simulation currently models Registered Nurse licensing pathways only. "
+                "No nursing simulation was generated for your current profile."
+            ),
+        }
     saved = save_digital_twin_scenario(db, profile, payload.name, payload.mutations)
     record_audit_log(
         db,
@@ -215,6 +267,19 @@ def get_skill_and_qualification_gaps(
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found.")
+    if profile.profession != "Registered Nurse":
+        return {
+            "assessment_supported": False,
+            "profession": profile.profession,
+            "target_country_code": target_country_code.upper(),
+            "jurisdiction_code": "",
+            "regulatory_eligibility": None,
+            "candidate_skills": [],
+            "matched_in_demand_skills": [],
+            "missing_in_demand_skills": [],
+            "jobs_analyzed": 0,
+            "scope_message": "Our personalised healthcare career planning currently supports Registered Nurses.",
+        }
     state = profile_to_state(profile)
     elig = evaluate_jurisdiction_eligibility(state, target_country_code, target_jurisdiction_code)
 

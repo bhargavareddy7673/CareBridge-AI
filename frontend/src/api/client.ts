@@ -106,6 +106,7 @@ export interface UserInfo {
   email: string;
   full_name: string;
   role: 'candidate' | 'employer' | 'admin';
+  profession?: string | null;
   is_active: boolean;
   is_demo: boolean;
 }

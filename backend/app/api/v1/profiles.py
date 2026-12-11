@@ -37,7 +37,15 @@ SAMPLE_RESUMES_DIR = Path(__file__).resolve().parents[3] / "data" / "sample_resu
 def _get_or_create_profile(db: Session, user: User) -> ProfessionalProfile:
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == user.id).first()
     if not profile:
-        profile = ProfessionalProfile(user_id=user.id, display_name=user.full_name)
+        profile = ProfessionalProfile(
+            user_id=user.id,
+            display_name=user.full_name,
+            profession="Unknown / Pending Confirmation",
+            specialization="",
+            years_experience=None,
+            preferred_countries_json="[]",
+            is_synthetic=False,
+        )
         db.add(profile)
         db.flush()
     return profile
@@ -74,11 +82,11 @@ def update_my_profile(
         if c:
             profile.current_country_id = c.id
     if payload.profession is not None:
-        profile.profession = payload.profession
-    if payload.years_experience is not None:
+        profile.profession = payload.profession.strip() or "Unknown / Pending Confirmation"
+    if "years_experience" in payload.model_fields_set:
         profile.years_experience = payload.years_experience
     if payload.specialization is not None:
-        profile.specialization = payload.specialization
+        profile.specialization = payload.specialization.strip()
     if payload.summary is not None:
         profile.summary = payload.summary
     if payload.budget_usd is not None:

@@ -54,6 +54,7 @@ interface JobEvalResponse {
   evaluation: {
     semantic_score: number;
     eligibility_status: string;
+    assessment_supported?: boolean;
     met_requirements: Array<{ code: string; label: string }>;
     missing_requirements: Array<{ code: string; label: string }>;
     unknown_requirements: Array<{ code: string; label: string }>;
@@ -125,6 +126,8 @@ export function JobDetailsPage() {
 
   const { job, evaluation } = data;
   const eligInfo = formatEligibilityStatus(evaluation.eligibility_status);
+  const assessmentSupported =
+    evaluation.assessment_supported !== false && evaluation.eligibility_status !== 'ASSESSMENT_UNAVAILABLE';
   const cleanTitle = cleanJobTitle(job.display_title || job.title);
   const cleanOrg = cleanOrganizationName(job.organization_name);
 
@@ -177,10 +180,12 @@ export function JobDetailsPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-900">
-              <span>{formatPct(evaluation.semantic_score)} Job Match</span>
-              <HelpTip label={HEALTHCARE_GLOSSARY.jobMatch.term} text={HEALTHCARE_GLOSSARY.jobMatch.explanation} />
-            </div>
+            {assessmentSupported && (
+              <div className="inline-flex items-center gap-1 rounded-full border border-teal-200 bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-900">
+                <span>{formatPct(evaluation.semantic_score)} Job Match</span>
+                <HelpTip label={HEALTHCARE_GLOSSARY.jobMatch.term} text={HEALTHCARE_GLOSSARY.jobMatch.explanation} />
+              </div>
+            )}
             <Badge tone={eligInfo.tone}>{eligInfo.label}</Badge>
           </div>
         </div>
@@ -211,6 +216,12 @@ export function JobDetailsPage() {
         </div>
       </Card>
 
+      {!assessmentSupported ? (
+        <Alert tone="info" title="General Job Discovery Only">
+          Our personalised healthcare licensing checks and nursing suitability scoring currently support Registered Nurses.
+          You can inspect the full vacancy details above or confirm your profession in My Profile if you hold a nursing registration.
+        </Alert>
+      ) : (
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="space-y-3">
           <h2 className="text-base font-semibold text-[#0a1f3d] flex items-center gap-2">
@@ -269,11 +280,17 @@ export function JobDetailsPage() {
           </div>
         </Card>
       </div>
+      )}
 
       {/* Application Form */}
       <Card id="apply" className="space-y-4">
         <h2 className="text-lg font-semibold text-[#0a1f3d]">Apply for This Job</h2>
-        {job.status !== 'open' ? (
+        {!assessmentSupported ? (
+          <Alert tone="warning" title="Registered Nurse Profile Required for Direct Clinical Applications">
+            This position requires statutory healthcare eligibility evaluation. Only profiles confirmed as{' '}
+            <strong>Registered Nurse</strong> can submit clinical applications for this listing.
+          </Alert>
+        ) : job.status !== 'open' ? (
           <Alert tone="warning">
             Applications are disabled because this listing is currently marked as <strong>{job.status}</strong>.
           </Alert>

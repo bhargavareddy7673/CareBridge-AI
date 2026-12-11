@@ -165,6 +165,19 @@ function isItemActive(pathname: string, item: NavItem): boolean {
   return Boolean(item.matchPrefixes?.some((prefix) => pathname.startsWith(prefix)));
 }
 
+function formatAccountSubtitle(user: { role: string; profession?: string | null }): string {
+  if (user.role === 'candidate') {
+    const prof = (user.profession || '').trim();
+    if (prof && !prof.startsWith('Unknown')) {
+      return prof;
+    }
+    return 'Candidate';
+  }
+  if (user.role === 'employer') return 'Employer';
+  if (user.role === 'admin') return 'Administrator';
+  return user.role;
+}
+
 export function AppLayout({ children }: { children: React.ReactNode }) {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -233,8 +246,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                     <p className="text-sm font-semibold text-[#0a1f3d] leading-tight">
                       {cleanPersonName(user.full_name)}
                     </p>
-                    <p className="text-xs text-slate-500 capitalize">
-                      {user.role === 'candidate' ? 'Healthcare Professional' : user.role}
+                    <p className="text-xs text-slate-500">
+                      {formatAccountSubtitle(user)}
                     </p>
                   </div>
                   {user.is_demo && <Badge tone="amber">Sample</Badge>}
@@ -353,8 +366,8 @@ export function AppLayout({ children }: { children: React.ReactNode }) {
                   </div>
                   <div className="mb-2 rounded-xl bg-slate-50 px-3 py-2.5">
                     <p className="text-sm font-semibold text-[#0a1f3d]">{cleanPersonName(user.full_name)}</p>
-                    <p className="text-xs text-slate-500 capitalize">
-                      {user.role === 'candidate' ? 'Healthcare Professional' : user.role}
+                    <p className="text-xs text-slate-500">
+                      {formatAccountSubtitle(user)}
                     </p>
                   </div>
                   {desktopNav.map((item) => {

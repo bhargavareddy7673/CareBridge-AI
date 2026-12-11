@@ -36,6 +36,7 @@ class SlidingWindowRateLimiter:
 
 auth_rate_limiter = SlidingWindowRateLimiter(max_requests=40, window_seconds=60)
 upload_rate_limiter = SlidingWindowRateLimiter(max_requests=25, window_seconds=60)
+live_analyzer_limiter = SlidingWindowRateLimiter(max_requests=20, window_seconds=60)
 
 
 def rate_limit_auth(request: Request) -> None:
@@ -46,3 +47,8 @@ def rate_limit_auth(request: Request) -> None:
 def rate_limit_upload(request: Request) -> None:
     client_ip = request.client.host if request.client else "unknown"
     upload_rate_limiter.check(f"upload:{client_ip}")
+
+
+def rate_limit_live_analyzer(request: Request) -> None:
+    client_ip = request.client.host if request.client else "unknown"
+    live_analyzer_limiter.check(f"live_analyzer:{client_ip}")

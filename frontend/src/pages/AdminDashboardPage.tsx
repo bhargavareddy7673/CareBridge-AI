@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { BarChart3, CheckCircle2, FileWarning, ShieldAlert, UserCheck } from 'lucide-react';
+import { BarChart3, CheckCircle2, FileWarning, RefreshCw, ShieldAlert, UserCheck } from 'lucide-react';
 import { apiRequest } from '@/api/client';
 import { Alert, Badge, Button, Card, LoadingState, ModalDialog, PageIntro } from '@/components/ui';
 
@@ -56,13 +56,42 @@ interface AuditEntry {
   created_at: string;
 }
 
+interface AdminLiveSourcesPayload {
+  sync_interval_hours: number;
+  live_sync_enabled: boolean;
+  vacancy_counts: { active: number; expired: number; withdrawn: number };
+  providers: Array<{
+    provider_key: string;
+    display_name: string;
+    country_coverage: string;
+    is_configured: boolean;
+    is_enabled: boolean;
+    last_attempt_at: string | null;
+    last_success_at: string | null;
+    last_status: string;
+    last_error: string;
+    active_count: number;
+    daily_requests_used: number;
+    daily_quota_limit: number | null;
+    attribution_text: string;
+    attribution_url: string;
+  }>;
+  credential_setup_guide: Array<{
+    provider: string;
+    env_vars: string[];
+    cost: string;
+  }>;
+}
+
 export function AdminDashboardPage() {
   const [overview, setOverview] = useState<AdminOverview | null>(null);
   const [orgs, setOrgs] = useState<AdminOrg[]>([]);
   const [creds, setCreds] = useState<AdminCred[]>([]);
   const [flagged, setFlagged] = useState<FlaggedJob[]>([]);
   const [logs, setLogs] = useState<AuditEntry[]>([]);
-  const [activeTab, setActiveTab] = useState<'orgs' | 'creds' | 'fraud' | 'audit'>('creds');
+  const [liveSources, setLiveSources] = useState<AdminLiveSourcesPayload | null>(null);
+  const [refreshingLive, setRefreshingLive] = useState(false);
+  const [activeTab, setActiveTab] = useState<'orgs' | 'creds' | 'fraud' | 'audit' | 'live'>('creds');
 
   const [reviewCred, setReviewCred] = useState<AdminCred | null>(null);
   const [reviewStatus, setReviewStatus] = useState('Reviewed');
@@ -81,13 +110,15 @@ export function AdminDashboardPage() {
       apiRequest<AdminCred[]>('/admin/credentials'),
       apiRequest<FlaggedJob[]>('/admin/flagged-jobs'),
       apiRequest<AuditEntry[]>('/admin/audit-logs?limit=25'),
+      apiRequest<AdminLiveSourcesPayload>('/admin/live-sources'),
     ])
-      .then(([ov, o, c, f, l]) => {
+      .then(([ov, o, c, f, l, ls]) => {
         setOverview(ov);
         setOrgs(o);
         setCreds(c);
         setFlagged(f);
         setLogs(l);
+        setLiveSources(ls);
       })
       .catch((err) => setError(err instanceof Error ? err.message : 'Failed to load admin console.'))
       .finally(() => setLoading(false));
@@ -141,6 +172,27 @@ export function AdminDashboardPage() {
     }
   };
 
+  const handleRefreshLiveSources = async (providerKey?: string) => {
+    setRefreshingLive(true);
+    setError(null);
+    try {
+      await apiRequest('/admin/live-sources/refresh', {
+        method: 'POST',
+        body: JSON.stringify({
+          force: true,
+          provider_key: providerKey || null,
+          include_workforce_stats: true,
+        }),
+      });
+      setStatusMsg('Live data synchronization completed.');
+      loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to refresh live sources.');
+    } finally {
+      setRefreshingLive(false);
+    }
+  };
+
   if (loading || !overview) return <LoadingState label="Loading CareBridge AI Administration Console..." />;
 
   return (
@@ -189,6 +241,7 @@ export function AdminDashboardPage() {
           { id: 'creds', label: `Credential Review (${creds.length})` },
           { id: 'fraud', label: `Flagged Listings (${flagged.length})` },
           { id: 'orgs', label: `Organizations (${orgs.length})` },
+          { id: 'live', label: `Live Sources (${liveSources?.vacancy_counts.active ?? 0})` },
           { id: 'audit', label: `Audit Logs (${logs.length})` },
         ].map((t) => (
           <button
@@ -296,6 +349,79 @@ export function AdminDashboardPage() {
                 </div>
               </div>
             ))}
+          </div>
+        </Card>
+      )}
+
+      {activeTab === 'live' && liveSources && (
+        <Card className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-lg font-semibold text-[#0a1f3d]">Live Vacancy &amp; Workforce Data Providers</h2>
+              <p className="text-xs text-slate-600">
+                Active cached jobs: <strong>{liveSources.vacancy_counts.active}</strong> • Expired:{' '}
+                {liveSources.vacancy_counts.expired} • Withdrawn: {liveSources.vacancy_counts.withdrawn} • Interval: every{' '}
+                {liveSources.sync_interval_hours}h
+              </p>
+            </div>
+            <Button variant="secondary" size="sm" disabled={refreshingLive} onClick={() => handleRefreshLiveSources()}>
+              <RefreshCw className={`h-4 w-4 ${refreshingLive ? 'animate-spin' : ''}`} aria-hidden="true" />
+              {refreshingLive ? 'Syncing...' : 'Refresh Enabled Sources'}
+            </Button>
+          </div>
+
+          <div className="divide-y divide-slate-200">
+            {liveSources.providers.map((p) => (
+              <div key={p.provider_key} className="flex flex-col justify-between gap-2 py-3 sm:flex-row sm:items-center">
+                <div className="space-y-0.5">
+                  <p className="font-semibold text-slate-900">
+                    {p.display_name} <span className="text-xs font-normal text-slate-500">({p.country_coverage})</span>
+                  </p>
+                  <p className="text-xs text-slate-600">
+                    Active rows: {p.active_count} • Last success:{' '}
+                    {p.last_success_at ? new Date(p.last_success_at).toLocaleString() : 'Not synced yet'}
+                    {p.daily_quota_limit ? ` • Quota today: ${p.daily_requests_used}/${p.daily_quota_limit}` : ''}
+                  </p>
+                  {p.last_error && <p className="text-xs text-rose-700">{p.last_error}</p>}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge
+                    tone={
+                      p.last_status === 'ok' || p.last_status === 'ready'
+                        ? 'emerald'
+                        : p.last_status === 'not_configured'
+                        ? 'slate'
+                        : 'amber'
+                    }
+                  >
+                    {p.last_status}
+                  </Badge>
+                  {p.is_configured && (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={refreshingLive}
+                      onClick={() => handleRefreshLiveSources(p.provider_key)}
+                    >
+                      Sync
+                    </Button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+
+          <div className="rounded-xl bg-slate-50 p-3 space-y-2 text-xs">
+            <p className="font-semibold text-[#0a1f3d]">Environment Setup Reference (Zero Secrets Stored in Code)</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {liveSources.credential_setup_guide.map((g) => (
+                <div key={g.provider} className="rounded-lg border border-slate-200 bg-white p-2.5">
+                  <p className="font-semibold text-slate-800">{g.provider}</p>
+                  <p className="font-mono text-[11px] text-teal-800">{g.env_vars.join(', ')}</p>
+                  <p className="text-slate-600 mt-0.5">{g.cost}</p>
+                </div>
+              ))}
+            </div>
           </div>
         </Card>
       )}

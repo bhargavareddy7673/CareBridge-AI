@@ -13,7 +13,7 @@ def test_knowledge_graph_provenance_and_dag_traversal(client):
 
     for node in graph["nodes"]:
         assert node["source_url"].startswith("https://")
-        assert node["review_date"] == "2026-12-08"
+        assert node["review_date"] in {"2026-12-08", "2026-12-10"}
         assert node["authority_code"]
 
     # Prerequisite discovery for UK OSCE must include UK_RN_DEGREE -> UK_NMC_ACCOUNT_EVAL -> UK_CBT_EXAM -> UK_OSCE_EXAM

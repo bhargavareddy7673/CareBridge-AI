@@ -26,11 +26,13 @@ import {
 import { formatPct } from '@/lib/utils';
 
 interface BaselineResponse {
+  assessment_supported?: boolean;
+  scope_message?: string;
   profile: {
     display_name: string;
     profession: string;
     specialization: string;
-    years_experience: number;
+    years_experience: number | null;
     resume_reviewed: boolean;
     is_synthetic: boolean;
   };
@@ -84,7 +86,7 @@ export function CandidateDashboardPage() {
     const controller = new AbortController();
     Promise.all([
       apiRequest<BaselineResponse>('/innovation/digital-twin/baseline', { signal: controller.signal }),
-      apiRequest<MatchedJobsResponse>('/jobs/matched?limit=4&include_flagged=false', { signal: controller.signal }),
+      apiRequest<MatchedJobsResponse>('/jobs/matched?limit=4&include_flagged=false&recommended_only=true', { signal: controller.signal }),
       apiRequest<ApplicationItem[]>('/applications/me', { signal: controller.signal }).catch(() => [] as ApplicationItem[]),
     ])
       .then(([b, m, apps]) => {
@@ -115,16 +117,23 @@ export function CandidateDashboardPage() {
 
   const { profile, eligibility_matrix } = baseline;
   const fullName = cleanPersonName(profile.display_name);
-  const firstName = fullName.split(' ')[0] || fullName;
+  const firstName = fullName.split(' ')[0] || fullName || 'there';
+  const assessmentSupported = baseline.assessment_supported ?? (profile.profession === 'Registered Nurse');
+  const expText =
+    profile.years_experience === null || profile.years_experience === undefined
+      ? 'Experience not specified'
+      : `${profile.years_experience} yrs experience`;
 
   // Choose one real, highest-priority next action from actual backend readiness data
-  const closestCountry = [...eligibility_matrix]
-    .filter((item) => ['UK-NMC', 'DE-FED', 'AE-DHA'].includes(item.jurisdiction_code))
-    .sort((a, b) => a.missing_requirements.length - b.missing_requirements.length)[0] || eligibility_matrix[0];
+  const closestCountry = assessmentSupported
+    ? [...eligibility_matrix]
+        .filter((item) => ['UK-NMC', 'DE-FED', 'AE-DHA'].includes(item.jurisdiction_code))
+        .sort((a, b) => a.missing_requirements.length - b.missing_requirements.length)[0] || eligibility_matrix[0]
+    : undefined;
 
-  const primaryCountryCards = eligibility_matrix.filter((item) =>
-    ['UK-NMC', 'DE-FED', 'AE-DHA'].includes(item.jurisdiction_code)
-  );
+  const primaryCountryCards = assessmentSupported
+    ? eligibility_matrix.filter((item) => ['UK-NMC', 'DE-FED', 'AE-DHA'].includes(item.jurisdiction_code))
+    : [];
 
   return (
     <div className="min-w-0 max-w-full space-y-6 cb-fade-in">
@@ -136,7 +145,8 @@ export function CandidateDashboardPage() {
               Hi, {firstName}
             </h1>
             <p className="text-xs sm:text-sm text-slate-600 mt-0.5">
-              {profile.profession} • {profile.specialization} • {profile.years_experience} yrs experience
+              {profile.profession}
+              {profile.specialization ? ` • ${profile.specialization}` : ''} • {expText}
             </p>
           </div>
           {profile.is_synthetic && <Badge tone="amber">Sample Profile</Badge>}
@@ -151,10 +161,14 @@ export function CandidateDashboardPage() {
               />
               <input
                 type="search"
-                aria-label="Search jobs, hospitals, or destinations"
+                aria-label="Search jobs, employers, or destinations"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="Search ICU jobs, hospitals, UK, Germany, Dubai..."
+                placeholder={
+                  assessmentSupported
+                    ? 'Search ICU jobs, hospitals, UK, Germany, Dubai...'
+                    : 'Search available jobs, employers, UK, Germany, or UAE...'
+                }
                 className="w-full rounded-xl border border-slate-300 bg-slate-50/70 pl-10 pr-4 py-2.5 text-sm focus:bg-white"
               />
             </div>
@@ -166,7 +180,7 @@ export function CandidateDashboardPage() {
 
         <HorizontalPillBar label="Quick destination filters">
           {[
-            { label: 'All Nurse Jobs', to: '/candidate/jobs' },
+            { label: assessmentSupported ? 'All Nurse Jobs' : 'Browse All Jobs', to: '/candidate/jobs' },
             { label: 'United Kingdom', to: '/candidate/jobs?country=UK' },
             { label: 'Germany', to: '/candidate/jobs?country=DE' },
             { label: 'Dubai, UAE', to: '/candidate/jobs?country=AE' },
@@ -196,7 +210,9 @@ export function CandidateDashboardPage() {
                 Review and confirm your uploaded resume details
               </h2>
               <p className="text-xs sm:text-sm text-slate-700">
-                Verify your extracted clinical skills, nursing degree, and English test scores before saving to your profile.
+                {assessmentSupported
+                  ? 'Verify your extracted clinical skills, nursing degree, and English test scores before saving to your profile.'
+                  : 'Upload your PDF resume or review your detected profession and qualifications so your profile stays accurate.'}
               </p>
             </div>
             <Link to="/candidate/resume" className="shrink-0">
@@ -205,6 +221,35 @@ export function CandidateDashboardPage() {
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
               </Button>
             </Link>
+          </Card>
+        ) : !assessmentSupported ? (
+          <Card className="border-amber-200 bg-amber-50/60 flex flex-col justify-between gap-4 sm:flex-row sm:items-center">
+            <div className="space-y-1">
+              <p className="inline-flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wide text-amber-900">
+                <Compass className="h-3.5 w-3.5" aria-hidden="true" />
+                Detected Profession: {profile.profession}
+              </p>
+              <h2 className="text-base sm:text-lg font-semibold text-[#0a1f3d]">
+                General vacancy browsing active
+              </h2>
+              <p className="text-xs sm:text-sm text-slate-700">
+                {baseline.scope_message ||
+                  'Our personalised healthcare career planning currently supports Registered Nurses. You can still explore available job opportunities.'}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2 shrink-0">
+              <Link to="/candidate/jobs">
+                <Button variant="secondary" className="w-full sm:w-auto">
+                  Explore Available Jobs
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </Button>
+              </Link>
+              <Link to="/candidate/profile">
+                <Button variant="outline" className="w-full sm:w-auto">
+                  Update Profile
+                </Button>
+              </Link>
+            </div>
           </Card>
         ) : (
           closestCountry && (
@@ -280,7 +325,8 @@ export function CandidateDashboardPage() {
         ))}
       </section>
 
-      {/* Recommended Destinations */}
+      {/* Recommended Destinations (Registered Nurses only) */}
+      {assessmentSupported && primaryCountryCards.length > 0 && (
       <section className="space-y-3" aria-labelledby="dest-heading">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -333,8 +379,10 @@ export function CandidateDashboardPage() {
           })}
         </div>
       </section>
+      )}
 
-      {/* Recommended Jobs */}
+      {/* Recommended Jobs (Registered Nurses only) */}
+      {assessmentSupported && matches.length > 0 && (
       <section className="space-y-3" aria-labelledby="rec-jobs-heading">
         <div className="flex items-center justify-between gap-2">
           <div>
@@ -396,6 +444,7 @@ export function CandidateDashboardPage() {
           })}
         </div>
       </section>
+      )}
 
       {/* Recent Application Progress */}
       {recentApps.length > 0 && (

@@ -45,15 +45,19 @@ def get_embedding_model():
 
 
 def build_candidate_text(state: Dict[str, Any]) -> str:
-    skills = ", ".join(state.get("skills", []))
+    skills = ", ".join(state.get("skills", []) or state.get("technical_skills", []))
     quals = ", ".join(q.get("degree_title", "") for q in state.get("qualifications", []))
     certs = ", ".join(state.get("certifications", []))
+    prof = state.get("profession") or "Unknown / Pending Confirmation"
+    spec = state.get("specialization") or "Not specified"
+    yrs = state.get("years_experience")
+    exp_txt = f"{yrs} years" if yrs is not None else "Not specified"
     return (
-        f"Profession: {state.get('profession', 'Registered Nurse')}. "
-        f"Specialization: {state.get('specialization', 'General Nursing')}. "
-        f"Experience: {state.get('years_experience', 0)} years. "
+        f"Profession: {prof}. "
+        f"Specialization: {spec}. "
+        f"Experience: {exp_txt}. "
         f"Qualifications: {quals}. "
-        f"Clinical Skills: {skills}. "
+        f"Skills: {skills}. "
         f"Certifications: {certs}. "
         f"Summary: {state.get('summary', '')}"
     ).strip()
@@ -165,6 +169,8 @@ def match_candidate_to_jobs(
 
         elig = evaluate_job_eligibility(candidate_state, job)
         elig_status = elig["eligibility_status"]
+        cand_prof = (candidate_state.get("profession") or "").strip() or "Unknown / Pending Confirmation"
+        is_cand_nurse = cand_prof == "Registered Nurse" or "profession" not in candidate_state
 
         if elig_status == "ELIGIBLE":
             tier = "Eligible & Strong Fit" if sem >= 0.55 else "Eligible — Moderate Semantic Fit"
@@ -174,30 +180,47 @@ def match_candidate_to_jobs(
                 if sem >= 0.50
                 else "Pending Mandatory Requirements"
             )
+        elif elig_status == "ASSESSMENT_UNAVAILABLE":
+            tier = f"General Discovery Only — Personalised assessment covers Registered Nurses ({cand_prof})"
         elif elig_status == "UNKNOWN":
             tier = "Regulatory Status Requires Verification"
         else:
             tier = "Ineligible — Missing Baseline Credentials"
 
         reasons: List[str] = []
-        if matched_skills:
+        if is_cand_nurse and matched_skills:
             reasons.append(f"Matched clinical skills ({len(matched_skills)}): {', '.join(matched_skills[:4])}.")
-        if job.get("country_iso") in preferred_countries:
+        if is_cand_nurse and job.get("country_iso") in preferred_countries:
             reasons.append(f"Aligns with candidate preferred destination ({job.get('country_iso')}).")
-        cand_exp = float(candidate_state.get("years_experience") or 0.0)
+        raw_cand_exp = candidate_state.get("years_experience")
         req_exp = float(job.get("min_experience_years") or 0.0)
-        if cand_exp >= req_exp:
-            reasons.append(f"Experience satisfies minimum threshold ({cand_exp:.1f} yrs vs {req_exp:.1f} yrs).")
+        if not is_cand_nurse:
+            reasons.append(
+                f"General vacancy preview only: your current profile ({cand_prof}) is outside the validated Registered Nurse licensing workflow."
+            )
+        elif raw_cand_exp is None:
+            if req_exp > 0:
+                reasons.append(f"Experience not yet specified in profile (job requests {req_exp:.1f} yrs).")
         else:
-            reasons.append(f"Experience gap: {cand_exp:.1f} yrs vs {req_exp:.1f} yrs required.")
+            cand_exp = float(raw_cand_exp)
+            if cand_exp >= req_exp:
+                reasons.append(f"Experience satisfies minimum threshold ({cand_exp:.1f} yrs vs {req_exp:.1f} yrs).")
+            else:
+                reasons.append(f"Experience gap: {cand_exp:.1f} yrs vs {req_exp:.1f} yrs required.")
 
-        if elig_status != "ELIGIBLE":
+        if elig_status != "ELIGIBLE" and elig_status != "ASSESSMENT_UNAVAILABLE":
             reasons.append(
                 f"Mandatory eligibility gate ({elig_status}): {len(elig['missing_requirements'])} regulatory/job item(s) pending; semantic score does NOT override licensing."
             )
 
-        # Deterministic ranking priority: eligible jobs rank above pending, then semantic similarity
-        elig_rank_bonus = {"ELIGIBLE": 2.0, "PARTIALLY_ELIGIBLE_PENDING": 1.0, "UNKNOWN": 0.5, "INELIGIBLE": 0.0}[elig_status]
+        # Deterministic ranking priority: eligible jobs rank above pending; unsupported profiles never get nursing recommendation priority
+        elig_rank_bonus = {
+            "ELIGIBLE": 2.0,
+            "PARTIALLY_ELIGIBLE_PENDING": 1.0,
+            "UNKNOWN": 0.5,
+            "INELIGIBLE": 0.0,
+            "ASSESSMENT_UNAVAILABLE": -1.0,
+        }[elig_status]
 
         results.append(
             {

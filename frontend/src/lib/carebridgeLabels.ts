@@ -105,6 +105,13 @@ export function formatEligibilityStatus(status: string): {
         tone: 'amber',
         summary: 'You have a valid nursing foundation, but still need specific exams, language scores, or registration steps.',
       };
+    case 'ASSESSMENT_UNAVAILABLE':
+      return {
+        label: 'Job Discovery Only',
+        tone: 'slate',
+        summary:
+          'Personalised statutory licensing validation covers Registered Nurses only. Check authority requirements directly for this profession.',
+      };
     case 'UNKNOWN':
       return {
         label: 'Needs Authority Confirmation',
@@ -247,9 +254,9 @@ export const HEALTHCARE_GLOSSARY: Record<string, { term: string; explanation: st
       'Primary Source Verification required across UAE health authorities (Dubai DHA, Abu Dhabi DoH, MOHAP, Sharjah). DataFlow contacts your university and licensing council directly to confirm your documents are authentic.',
   },
   whoSafeguards: {
-    term: 'WHO 2023 Safeguards List',
+    term: 'WHO Safeguards List',
     explanation:
-      'A World Health Organization list of 55 countries facing acute health worker shortages. Employers should avoid active mass recruitment in these nations without government agreements, while individual professionals always keep their right to apply independently.',
+      'A World Health Organization list of countries facing critical health worker shortages (36 countries in the 2026 update; 55 in the 2023 baseline). Employers avoid active overseas recruitment drives without bilateral agreements, while individual professionals always keep their right to apply independently.',
   },
   docIntegrity: {
     term: 'Tamper-Check vs. Official Verification',
@@ -257,3 +264,13 @@ export const HEALTHCARE_GLOSSARY: Record<string, { term: string; explanation: st
       'CareBridge AI records a digital fingerprint when you upload a document so we can prove the file was never altered. Official authenticity still requires human review and issuing-authority verification.',
   },
 };
+
+export type RequirementItemLike = string | { code?: string; label?: string };
+
+export function formatRequirementLabel(item: RequirementItemLike | null | undefined): string {
+  if (!item) return '';
+  if (typeof item === 'string') return item;
+  if (item.label && item.label.trim()) return item.label;
+  if (item.code) return formatGapCode(item.code);
+  return '';
+}

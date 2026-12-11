@@ -23,6 +23,9 @@ const JobExplorerPage = lazy(() =>
 const JobDetailsPage = lazy(() =>
   import('@/pages/JobDetailsPage').then((m) => ({ default: m.JobDetailsPage }))
 );
+const LiveJobDetailsPage = lazy(() =>
+  import('@/pages/LiveJobDetailsPage').then((m) => ({ default: m.LiveJobDetailsPage }))
+);
 const CareerPlanPage = lazy(() =>
   import('@/pages/CareerPlanPage').then((m) => ({ default: m.CareerPlanPage }))
 );
@@ -154,6 +157,14 @@ function AppRoutes() {
               element={
                 <ProtectedRoute allowedRoles={['candidate']}>
                   <JobDetailsPage />
+                </ProtectedRoute>
+              }
+            />
+            <Route
+              path="/candidate/live-jobs/:liveJobId"
+              element={
+                <ProtectedRoute allowedRoles={['candidate']}>
+                  <LiveJobDetailsPage />
                 </ProtectedRoute>
               }
             />

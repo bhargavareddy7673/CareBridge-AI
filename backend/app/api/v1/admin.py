@@ -1,11 +1,13 @@
 import json
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
+from app.core.config import get_settings
 from app.core.database import get_db
 from app.core.security import require_role
 from app.models import (
@@ -14,6 +16,8 @@ from app.models import (
     Credential,
     CredentialReview,
     Job,
+    LiveProviderState,
+    LiveVacancy,
     Organization,
     ProfessionalProfile,
     RegulatoryRequirement,
@@ -24,6 +28,7 @@ from app.schemas.innovation import (
     OrgVerificationRequest,
     RegulatoryUpdateRequest,
 )
+from app.services.live_providers import ensure_provider_states, refresh_live_providers, sync_worldbank_workforce_stats
 from app.services.profile_serializer import job_to_dict
 
 router = APIRouter(prefix="/admin", tags=["Administrator Governance & Evaluation"])
@@ -108,7 +113,10 @@ def list_organizations(
     current_user: User = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ) -> List[Dict[str, Any]]:
-    orgs = db.query(Organization).order_by(Organization.id.asc()).all()
+    q = db.query(Organization)
+    if current_user.is_demo:
+        q = q.filter(Organization.is_synthetic.is_(True))
+    orgs = q.order_by(Organization.id.asc()).all()
     return [
         {
             "id": o.id,
@@ -159,6 +167,8 @@ def list_all_credentials(
     db: Session = Depends(get_db),
 ) -> List[Dict[str, Any]]:
     creds = db.query(Credential).order_by(Credential.uploaded_at.desc()).all()
+    if current_user.is_demo:
+        creds = [c for c in creds if c.profile and c.profile.is_synthetic]
     return [
         {
             "id": c.id,
@@ -308,7 +318,11 @@ def get_audit_logs(
     current_user: User = Depends(require_role("admin")),
     db: Session = Depends(get_db),
 ) -> List[Dict[str, Any]]:
-    logs = db.query(AuditLog).order_by(AuditLog.created_at.desc()).limit(min(limit, 200)).all()
+    q = db.query(AuditLog)
+    if current_user.is_demo:
+        demo_ids = [u.id for u in db.query(User.id).filter(User.is_demo.is_(True)).all()]
+        q = q.filter(AuditLog.user_id.in_(demo_ids)) if demo_ids else q.filter(False)
+    logs = q.order_by(AuditLog.created_at.desc()).limit(min(limit, 200)).all()
     return [
         {
             "id": l.id,
@@ -334,3 +348,103 @@ def get_ai_evaluation_report(
             "message": "Run scripts/run_evaluation.py to generate reproducible benchmark metrics.",
         }
     return {"available": True, **json.loads(EVAL_REPORT_PATH.read_text(encoding="utf-8"))}
+
+
+class LiveRefreshRequest(BaseModel):
+    force: bool = True
+    provider_key: Optional[str] = None
+    include_workforce_stats: bool = True
+
+
+@router.get("/live-sources")
+def get_admin_live_sources(
+    current_user: User = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    settings = get_settings()
+    ensure_provider_states(db)
+    states = db.query(LiveProviderState).order_by(LiveProviderState.id.asc()).all()
+    return {
+        "sync_interval_hours": settings.LIVE_SYNC_INTERVAL_HOURS,
+        "live_sync_enabled": settings.LIVE_SYNC_ENABLED,
+        "vacancy_counts": {
+            "active": db.query(LiveVacancy).filter(LiveVacancy.status == "active").count(),
+            "expired": db.query(LiveVacancy).filter(LiveVacancy.status == "expired").count(),
+            "withdrawn": db.query(LiveVacancy).filter(LiveVacancy.status == "withdrawn").count(),
+        },
+        "providers": [
+            {
+                "provider_key": s.provider_key,
+                "display_name": s.display_name,
+                "country_coverage": s.country_coverage,
+                "is_configured": bool(s.is_configured),
+                "is_enabled": bool(s.is_enabled),
+                "last_attempt_at": s.last_attempt_at.isoformat() if s.last_attempt_at else None,
+                "last_success_at": s.last_success_at.isoformat() if s.last_success_at else None,
+                "last_status": s.last_status,
+                "last_error": s.last_error,
+                "active_count": s.active_count,
+                "daily_requests_used": s.daily_requests_used,
+                "daily_quota_limit": s.daily_quota_limit,
+                "attribution_text": s.attribution_text,
+                "attribution_url": s.attribution_url,
+            }
+            for s in states
+        ],
+        "credential_setup_guide": [
+            {
+                "provider": "NHS Jobs Self-Serve XML/RSS",
+                "env_vars": ["NHS_JOBS_ENABLED=true"],
+                "cost": "₹0 permanently (no API key required)",
+            },
+            {
+                "provider": "World Bank Open Data / WHO NHWA",
+                "env_vars": ["WORLDBANK_SYNC_ENABLED=true"],
+                "cost": "₹0 permanently (no API key required)",
+            },
+            {
+                "provider": "Adzuna Job Search API",
+                "env_vars": ["ADZUNA_APP_ID", "ADZUNA_APP_KEY", "ADZUNA_ENABLED=true"],
+                "cost": "Free developer registration at developer.adzuna.com (evaluation/attribution rules apply)",
+            },
+            {
+                "provider": "Jooble REST API (UK/DE/AE)",
+                "env_vars": ["JOOBLE_API_KEY_UK", "JOOBLE_API_KEY_DE", "JOOBLE_API_KEY_AE", "JOOBLE_ENABLED=true"],
+                "cost": "Free per-country key (100 req/day limit resetting 00:00 UTC)",
+            },
+            {
+                "provider": "Germany BA Jobsuche",
+                "env_vars": ["BA_JOBSUCHE_ENABLED=true", "BA_JOBSUCHE_CLIENT_ID / BA_JOBSUCHE_API_KEY"],
+                "cost": "Requires official BA institutional approval/key",
+            },
+        ],
+    }
+
+
+@router.post("/live-sources/refresh")
+def trigger_admin_live_refresh(
+    payload: LiveRefreshRequest,
+    request: Request,
+    current_user: User = Depends(require_role("admin")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    vac_result = refresh_live_providers(
+        db,
+        force=payload.force,
+        provider_filter=payload.provider_key,
+    )
+    wb_result = (
+        sync_worldbank_workforce_stats(db, force=payload.force)
+        if payload.include_workforce_stats and payload.provider_key in (None, "worldbank_nhwa")
+        else None
+    )
+    record_audit_log(
+        db,
+        action="LIVE_SOURCES_REFRESHED",
+        resource_type="live_provider",
+        resource_id=payload.provider_key or "all",
+        user_id=current_user.id,
+        details={"force": payload.force},
+        ip_address=request.client.host if request.client else "local",
+    )
+    return {"vacancies_sync": vac_result, "workforce_sync": wb_result}

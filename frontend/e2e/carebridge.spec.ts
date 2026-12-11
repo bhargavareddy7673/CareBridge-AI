@@ -3,6 +3,36 @@ import { expect, test } from '@playwright/test';
 const SCREENSHOT_DIR =
   '/Users/bhargavareddykandukuri/.gemini/antigravity/brain/d0b39d85-2681-4c56-98b3-10a3e2d3f5e1/screenshots';
 
+function buildSimplePdfBuffer(lines: string[]): Buffer {
+  const escaped = lines.map((l) =>
+    l.replace(/\\/g, '\\\\').replace(/\(/g, '\\(').replace(/\)/g, '\\)')
+  );
+  const streamContent =
+    'BT\n/F1 11 Tf\n48 760 Td\n14 TL\n' +
+    escaped.map((line, i) => (i === 0 ? `(${line}) Tj` : `T* (${line}) Tj`)).join('\n') +
+    '\nET';
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>\nendobj\n',
+    `5 0 obj\n<< /Length ${Buffer.byteLength(streamContent, 'utf8')} >>\nstream\n${streamContent}\nendstream\nendobj\n`,
+  ];
+  let pdf = '%PDF-1.4\n';
+  const offsets: number[] = [];
+  for (const obj of objects) {
+    offsets.push(Buffer.byteLength(pdf, 'utf8'));
+    pdf += obj;
+  }
+  const xrefStart = Buffer.byteLength(pdf, 'utf8');
+  pdf += `xref\n0 ${objects.length + 1}\n0000000000 65535 f \n`;
+  for (const off of offsets) {
+    pdf += `${String(off).padStart(10, '0')} 00000 n \n`;
+  }
+  pdf += `trailer\n<< /Size ${objects.length + 1} /Root 1 0 R >>\nstartxref\n${xrefStart}\n%%EOF\n`;
+  return Buffer.from(pdf, 'utf8');
+}
+
 const TECHNICAL_JARGON_BLOCKLIST = [
   'TF-IDF',
   'Cosine Similarity',
@@ -52,9 +82,50 @@ test.describe('CareBridge AI Consumer UX & Multi-Viewport Verification', () => {
       await page.screenshot({ path: `${SCREENSHOT_DIR}/consumer_desktop_home.png`, fullPage: true });
     }
 
-    // Task 4 & Task 9: Find suitable jobs using filters & BottomSheet (mobile) + Save toggle
+    // Task 4A: Live Jobs mode (real NHS Jobs feed + Live Job Details + Zero-cost Pasted Job Analyzer)
     await page.goto('/candidate/jobs');
     await expect(page.getByRole('heading', { name: /Find Healthcare Jobs/i })).toBeVisible();
+    await expect(page.getByRole('tab', { name: /Live Jobs/i })).toHaveAttribute('aria-selected', 'true');
+    await expect(page.locator('#main-content article').first()).toBeVisible({ timeout: 15000 });
+    await expect(page.locator('#main-content').getByText(/NHS Jobs/i).first()).toBeVisible();
+
+    const liveBodyText = await page.locator('#main-content').innerText();
+    for (const term of TECHNICAL_JARGON_BLOCKLIST) {
+      expect(liveBodyText).not.toContain(term);
+    }
+
+    await page.screenshot({
+      path: `${SCREENSHOT_DIR}/${isMobile ? 'live_jobs_mobile.png' : 'live_jobs_desktop.png'}`,
+      fullPage: !isMobile,
+    });
+
+    // Open a Live Job Details page -> verify "Apply on Original Website" and licensing split
+    await page.locator('#main-content article').first().getByRole('link', { name: /View Job/i }).click();
+    await expect(page).toHaveURL(/\/candidate\/live-jobs\/\d+/);
+    await expect(page.getByRole('link', { name: /Apply on Original Website/i })).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { name: /Why This Job Suits You/i })).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Professional Licensing & What You Still Need/i })).toBeVisible();
+    if (!isMobile) {
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/live_job_details_desktop.png`, fullPage: true });
+    }
+
+    // Return to Find Jobs and verify Zero-cost Pasted Job Analyzer + Switch to Sample Jobs
+    await page.goto('/candidate/jobs');
+    await expect(page.locator('#main-content article').first()).toBeVisible({ timeout: 15000 });
+    await page.getByRole('button', { name: /Analyze Pasted Job/i }).click();
+    await page.getByLabel('Job Title').fill('Registered Nurse Critical Care ICU');
+    await page.getByLabel('Full Vacancy Description').fill(
+      'ICU registered nurse needed for mechanical ventilation, sepsis monitoring, and acute cardiac care with 2 years experience.'
+    );
+    await page.getByRole('button', { name: /Analyze Fit & Eligibility/i }).click();
+    await expect(page.getByText(/does NOT confirm hiring probability/i)).toBeVisible({ timeout: 15000 });
+    if (!isMobile) {
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/paste_job_analyzer_desktop.png`, fullPage: false });
+    }
+    await page.getByRole('button', { name: /^Close$/i }).first().click();
+
+    // Switch clearly to Sample Jobs tab for reproducible search/typo/specialty verification
+    await page.getByRole('tab', { name: /Sample Jobs/i }).click();
     await expect(page.locator('#main-content article').first()).toBeVisible({ timeout: 15000 });
 
     const jobsBodyText = await page.locator('#main-content').innerText();
@@ -238,12 +309,25 @@ test.describe('CareBridge AI Consumer UX & Multi-Viewport Verification', () => {
     await expect(page.getByText(/Job Match/i).first()).toBeVisible({ timeout: 15000 });
     await expect(page.getByText(/Credentials: Authority Check Required/i).first()).toBeVisible();
 
-    // Sign into Admin for Technical Evaluation Dashboard verification
+    // Responsible Hiring (WHO 2026 Active 36 vs 2023 Baseline 55 + World Bank workforce stats)
+    await page.goto('/employer/ethics');
+    await expect(page.getByRole('button', { name: /2026 Active \(36\)/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByRole('button', { name: /2023 Baseline \(55\)/i })).toBeVisible();
+    await expect(page.getByText(/National Healthcare Workforce Statistics/i)).toBeVisible();
+    if (!isMobile) {
+      await page.screenshot({ path: `${SCREENSHOT_DIR}/ethics_2026_workforce_desktop.png`, fullPage: true });
+    }
+
+    // Sign into Admin for Technical Evaluation & Live Sources verification
     await page.getByRole('button', { name: /Sign out/i }).click();
     await page.getByLabel('Email address').fill('admin@carebridge.ai');
     await page.getByLabel('Password').fill('DemoAdmin2026!');
     await page.locator('form').getByRole('button', { name: 'Sign In', exact: true }).click();
     await expect(page.getByRole('heading', { name: /Administrator Governance Console/i })).toBeVisible({ timeout: 15000 });
+
+    await page.getByRole('tab', { name: /Live Sources/i }).click();
+    await expect(page.getByRole('heading', { name: /Live Vacancy & Workforce Data Providers/i })).toBeVisible();
+    await expect(page.getByText(/NHS Jobs/i).first()).toBeVisible();
 
     await page.goto('/admin/ai-evaluation');
     await expect(page.getByRole('heading', { name: /Technical Evaluation Dashboard/i })).toBeVisible();
@@ -279,5 +363,89 @@ test.describe('CareBridge AI Consumer UX & Multi-Viewport Verification', () => {
         expect(hasOverflow, `Horizontal overflow detected at ${width}px on ${route}`).toBe(false);
       }
     }
+  });
+
+  test('New account AI & Data Science resume upload never fabricates nursing skills or roadmaps', async ({
+    page,
+    isMobile,
+  }) => {
+    test.skip(isMobile, 'Run full new-user upload & cleanup journey once on desktop project');
+
+    const uniqueEmail = `e2e_aids_${Date.now()}@example.com`;
+    await page.goto('/auth');
+    await page.getByRole('tab', { name: /Register/i }).click();
+    await page.getByLabel('Full name').fill('Arjun Varma');
+    await page.getByLabel('Email address').fill(uniqueEmail);
+    await page.getByLabel('Password', { exact: true }).fill('StrongPassword123!');
+    await page.getByRole('button', { name: /Create CareBridge Account/i }).click();
+
+    // 1. Fresh account starts neutral without Registered Nurse or ICU defaults
+    await expect(page.getByRole('heading', { name: /Hi, Arjun/i })).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Experience not specified/i)).toBeVisible();
+    await expect(page.locator('header')).toContainText('Candidate');
+    await expect(page.locator('header')).not.toContainText('Healthcare Professional');
+    await expect(page.getByPlaceholder(/Search available jobs, employers, UK, Germany, or UAE/i)).toBeVisible();
+    await expect(page.getByRole('heading', { name: /Recommended Destinations/i })).toHaveCount(0);
+
+    // 2. Upload synthetic B.Tech AI & Data Science resume PDF
+    await page.goto('/candidate/resume');
+    const aiPdf = buildSimplePdfBuffer([
+      'Arjun Varma',
+      'Education',
+      'B.Tech in Artificial Intelligence and Data Science, Horizon Institute of Technology, 2026',
+      'Technical Skills',
+      'Python, PyTorch, CNN, U-Net, Sentence Transformers, NLP, FastAPI',
+      'Projects',
+      'Medical imaging tumor segmentation using U-Net and anomaly monitoring pipeline.',
+      'Extracurricular curriculum coursework achieving high model accuracy.',
+    ]);
+    await page.locator('#resume-file-input').setInputFiles({
+      name: 'arjun_ai_resume.pdf',
+      mimeType: 'application/pdf',
+      buffer: aiPdf,
+    });
+
+    await expect(page.getByText(/Your resume was successfully analysed\./i).first()).toBeVisible({ timeout: 15000 });
+    await expect(page.getByText(/Detected profession: Engineering \/ Technology/i).first()).toBeVisible();
+    await expect(page.getByText(/No nursing qualifications were found in your resume\./i).first()).toBeVisible();
+
+    const resumeText = await page.locator('#main-content').innerText();
+    expect(resumeText).not.toContain('Critical Care & ICU Monitoring');
+    expect(resumeText).not.toContain('Critical Care & ICU Nursing');
+    expect(resumeText).toContain('Academic & Personal Projects');
+
+    const employersBox = await page.locator('text=Employers / Organizations').locator('..').innerText();
+    expect(employersBox).not.toContain('Arjun Varma');
+    expect(employersBox).not.toContain('U-Net');
+    expect(employersBox).not.toContain('Sentence Transformers');
+
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/after_ai_resume_analysis_desktop.png`, fullPage: true });
+
+    // 3. Confirm and Save Profile -> Home & Career Plan respect Engineering / Technology profession
+    await page.getByRole('button', { name: /Confirm and Save Profile/i }).click();
+    await expect(page.getByText(/reviewed resume details are now saved/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('header')).toContainText('Engineering / Technology');
+
+    await page.goto('/candidate/dashboard');
+    await expect(page.getByText(/Detected Profession: Engineering \/ Technology/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByRole('heading', { name: /Recommended Destinations/i })).toHaveCount(0);
+    await expect(page.getByRole('heading', { name: /Recommended Jobs for You/i })).toHaveCount(0);
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/after_ai_user_home_desktop.png`, fullPage: true });
+
+    await page.goto('/candidate/career-plan');
+    await expect(page.getByText(/Detected Profession: Engineering \/ Technology/i)).toBeVisible({ timeout: 10000 });
+    await expect(page.getByText(/Career Roadmap Unavailable/i)).toBeVisible();
+    await page.screenshot({ path: `${SCREENSHOT_DIR}/after_ai_career_plan_desktop.png`, fullPage: true });
+
+    // 4. Jobs page allows general browsing without suitability claims
+    await page.goto('/candidate/jobs');
+    await expect(page.getByText(/General Job Discovery \(Engineering \/ Technology\)/i)).toBeVisible({ timeout: 15000 });
+
+    // 5. Cleanly delete the temporary test account via My Profile -> Preferences & Privacy
+    await page.goto('/candidate/profile');
+    await page.getByRole('button', { name: /Preferences & Privacy/i }).click();
+    await page.getByRole('button', { name: /Delete My Account/i }).click();
+    await page.getByRole('button', { name: /Confirm Permanent Deletion/i }).click();
+    await expect(page).toHaveURL(/\/(auth)?$/, { timeout: 10000 });
   });
 });

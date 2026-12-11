@@ -44,6 +44,8 @@ export function JobSearchCombobox({
   onSelectSkill,
   onSelectRole,
   onClear,
+  suggestionsEndpoint = '/jobs/search-suggestions',
+  placeholder = 'Search job titles, specialisations, hospitals, or locations...',
 }: {
   value: string;
   onChange: (nextValue: string) => void;
@@ -54,6 +56,8 @@ export function JobSearchCombobox({
   onSelectSkill: (skill: string) => void;
   onSelectRole: (role: string) => void;
   onClear: () => void;
+  suggestionsEndpoint?: string;
+  placeholder?: string;
 }) {
   const inputId = useId();
   const listboxId = useId();
@@ -63,25 +67,26 @@ export function JobSearchCombobox({
   const [open, setOpen] = useState(false);
   const [activeIdx, setActiveIdx] = useState(-1);
   const [suggestions, setSuggestions] = useState<SearchSuggestionsPayload | null>(null);
-  const defaultCacheRef = useRef<SearchSuggestionsPayload | null>(null);
+  const defaultCacheRef = useRef<{ endpoint: string; data: SearchSuggestionsPayload } | null>(null);
 
   // Fetch initial DB suggestions cleanly on mount and update while typing
   useEffect(() => {
     const trimmed = value.trim();
-    if (!trimmed && defaultCacheRef.current) {
-      setSuggestions(defaultCacheRef.current);
+    if (!trimmed && defaultCacheRef.current && defaultCacheRef.current.endpoint === suggestionsEndpoint) {
+      setSuggestions(defaultCacheRef.current.data);
       return;
     }
 
     const controller = new AbortController();
     const timer = window.setTimeout(
       () => {
+        const sep = suggestionsEndpoint.includes('?') ? '&' : '?';
         apiRequest<SearchSuggestionsPayload>(
-          `/jobs/search-suggestions?q=${encodeURIComponent(trimmed)}`,
+          `${suggestionsEndpoint}${sep}q=${encodeURIComponent(trimmed)}`,
           { signal: controller.signal }
         )
           .then((res) => {
-            if (!trimmed) defaultCacheRef.current = res;
+            if (!trimmed) defaultCacheRef.current = { endpoint: suggestionsEndpoint, data: res };
             setSuggestions(res);
             setActiveIdx(-1);
           })
@@ -98,7 +103,7 @@ export function JobSearchCombobox({
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [value]);
+  }, [value, suggestionsEndpoint]);
 
   // Close dropdown on outside click/touch
   useEffect(() => {
@@ -330,7 +335,7 @@ export function JobSearchCombobox({
             setActiveIdx(-1);
           }}
           onKeyDown={handleKeyDown}
-          placeholder="Search ICU, ER, Paediatric, Germany, NHS hospital, or skill..."
+          placeholder={placeholder}
           className="w-full rounded-xl border border-slate-300 bg-white pl-10 pr-10 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-teal-600"
         />
         {value && (

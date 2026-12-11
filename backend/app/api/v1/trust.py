@@ -51,21 +51,28 @@ def _serialize_credential(c: Credential) -> Dict[str, Any]:
 def get_ethics_overview(
     source_country_iso: Optional[str] = None,
     target_country_iso: Optional[str] = None,
+    list_version: str = "2026",
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
-    return evaluate_ethical_recruitment_context(db, source_country_iso=source_country_iso, target_country_iso=target_country_iso)
+    return evaluate_ethical_recruitment_context(
+        db,
+        source_country_iso=source_country_iso,
+        target_country_iso=target_country_iso,
+        list_version=list_version,
+    )
 
 
 @router.get("/ethics/employer")
 def get_employer_ethics(
+    list_version: str = "2026",
     current_user: User = Depends(require_role("employer", "admin")),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
     if current_user.role.name == "employer":
         emp = db.query(Employer).filter(Employer.user_id == current_user.id).first()
         if emp:
-            return evaluate_employer_ethical_alerts(db, emp.organization_id)
-    return evaluate_ethical_recruitment_context(db)
+            return evaluate_employer_ethical_alerts(db, emp.organization_id, list_version=list_version)
+    return evaluate_ethical_recruitment_context(db, list_version=list_version)
 
 
 @router.post("/credentials/upload", status_code=status.HTTP_201_CREATED)

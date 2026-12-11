@@ -10,8 +10,10 @@ def test_health_endpoint(client):
 
 
 def test_reference_seeding_integrity(client, db_session):
-    safeguard_countries = db_session.query(Country).filter(Country.who_safeguard_listed.is_(True)).all()
-    assert len(safeguard_countries) == 55
+    safeguard_2026 = db_session.query(Country).filter(Country.who_safeguard_listed.is_(True)).all()
+    assert len(safeguard_2026) == 36
+    safeguard_2023_count = db_session.query(Country).filter(Country.who_safeguard_2023.is_(True)).count()
+    assert safeguard_2023_count == 55
 
     jurisdictions = client.get("/api/v1/reference/jurisdictions").json()
     uae_codes = {j["code"] for j in jurisdictions if j["country_iso"] == "AE"}
@@ -21,7 +23,7 @@ def test_reference_seeding_integrity(client, db_session):
     assert len(reqs) >= 20
     for r in reqs:
         assert r.source_url.startswith("https://")
-        assert r.review_date == "2026-12-08"
+        assert r.review_date in {"2026-12-08", "2026-12-10"}
 
 
 def test_register_login_and_delete_privacy_workflow(client, db_session):
@@ -123,3 +125,86 @@ def test_demo_accounts_and_demo_delete_protection(client):
 
     # Clean up the temporary real user
     client.delete("/api/v1/auth/me", headers={"Authorization": f"Bearer {reg_real.json()['access_token']}"})
+
+
+def test_production_safety_password_rotation_and_postgres_url_normalization(client):
+    import pytest
+    from app.core.config import Settings
+    from app.core.database import normalize_database_url
+
+    # 1. Production mode blocks default JWT secret and default demo admin password
+    insecure_prod = Settings(
+        APP_ENV="production",
+        SECRET_KEY="carebridge-local-dev-secret-key-change-in-production-64chars",
+        ADMIN_INITIAL_PASSWORD="DemoAdmin2026!",
+    )
+    with pytest.raises(ValueError, match="SECRET_KEY"):
+        insecure_prod.validate_production_safety()
+
+    weak_admin_prod = Settings(
+        APP_ENV="production",
+        SECRET_KEY="a-very-strong-unique-production-jwt-secret-key-at-least-64-bytes-long",
+        ADMIN_INITIAL_PASSWORD="DemoAdmin2026!",
+        CORS_ORIGINS="https://carebridge.example.com",
+    )
+    with pytest.raises(ValueError, match="ADMIN_INITIAL_PASSWORD"):
+        weak_admin_prod.validate_production_safety()
+
+    valid_prod = Settings(
+        APP_ENV="production",
+        SECRET_KEY="a-very-strong-unique-production-jwt-secret-key-at-least-64-bytes-long",
+        ADMIN_INITIAL_PASSWORD="UniqueStrongAdminPassword!2026",
+        CORS_ORIGINS="https://carebridge.example.com",
+    )
+    valid_prod.validate_production_safety()
+
+    # 2. Supabase Session Pooler PostgreSQL URL normalization
+    supa = normalize_database_url(
+        "postgres://postgres.abc:pass@aws-0-ap-south-1.pooler.supabase.com:5432/postgres"
+    )
+    assert supa.startswith("postgresql+psycopg://")
+    assert "sslmode=require" in supa
+
+    # 3. Password rotation endpoint blocks public demo candidate accounts, succeeds for real accounts
+    demos = client.get("/api/v1/auth/demo-accounts").json()
+    ananya = next(d for d in demos if "ananya" in d["email"])
+    ananya_tok = client.post(
+        "/api/v1/auth/login", json={"email": ananya["email"], "password": ananya["password"]}
+    ).json()["access_token"]
+    demo_rot = client.post(
+        "/api/v1/auth/change-password",
+        headers={"Authorization": f"Bearer {ananya_tok}"},
+        json={"current_password": ananya["password"], "new_password": "NewDemoPassword99!"},
+    )
+    assert demo_rot.status_code == 400
+
+    reg_res = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "rotate.tester@example.com",
+            "password": "InitialPassword123!",
+            "full_name": "Rotation Tester",
+            "role": "candidate",
+            "country_iso": "IN",
+        },
+    )
+    assert reg_res.status_code == 201
+    assert reg_res.json()["user"]["profession"] == "Unknown / Pending Confirmation"
+    tok = reg_res.json()["access_token"]
+
+    ok_rot = client.post(
+        "/api/v1/auth/change-password",
+        headers={"Authorization": f"Bearer {tok}"},
+        json={"current_password": "InitialPassword123!", "new_password": "RotatedStrongPassword!456"},
+    )
+    assert ok_rot.status_code == 200
+
+    old_login = client.post(
+        "/api/v1/auth/login", json={"email": "rotate.tester@example.com", "password": "InitialPassword123!"}
+    )
+    assert old_login.status_code == 401
+    new_login = client.post(
+        "/api/v1/auth/login", json={"email": "rotate.tester@example.com", "password": "RotatedStrongPassword!456"}
+    )
+    assert new_login.status_code == 200
+    client.delete("/api/v1/auth/me", headers={"Authorization": f"Bearer {new_login.json()['access_token']}"})

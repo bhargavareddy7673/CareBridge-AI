@@ -11,7 +11,11 @@ def _login(client, email: str, password: str) -> str:
 
 
 def test_resume_extraction_valid_and_error_cases(client, tmp_path):
-    token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "resume_test1@example.com", "password": "TestPassword2026!", "full_name": "Resume Test 1", "role": "candidate"},
+    )
+    token = _login(client, "resume_test1@example.com", "TestPassword2026!")
     headers = {"Authorization": f"Bearer {token}"}
 
     # 1. Valid synthetic PDF resume
@@ -248,7 +252,11 @@ def test_complete_ielts_component_validation_and_job_sorting(client, tmp_path):
     assert res_ok["eligibility_status"] == "ELIGIBLE"
 
     # Resume parser extracts individual IELTS components from sample resume PDF
-    token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
+    client.post(
+        "/api/v1/auth/register",
+        json={"email": "resume_test2@example.com", "password": "TestPassword2026!", "full_name": "Resume Test 2", "role": "candidate"},
+    )
+    token = _login(client, "resume_test2@example.com", "TestPassword2026!")
     headers = {"Authorization": f"Bearer {token}"}
     paths = generate_synthetic_sample_resumes(tmp_path)
     ex = client.post(

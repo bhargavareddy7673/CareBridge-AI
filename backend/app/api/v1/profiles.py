@@ -197,6 +197,11 @@ async def upload_and_extract_resume(
     Extract structured profile information from an uploaded PDF resume using PyMuPDF + spaCy.
     Never silently overwrites verified fields; stages extracted output for mandatory human review.
     """
+    if current_user.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Shared demo accounts are read-only. Register a free personal account to upload resumes.",
+        )
     raw_bytes = await file.read()
     try:
         raw_text, page_count = extract_pdf_text(raw_bytes, file.filename or "resume.pdf")

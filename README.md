@@ -1,68 +1,40 @@
-# CareBridge AI
+# CareBridge AI (V1.3)
 
-**CareBridge AI — Ethical Global Healthcare Workforce Intelligence and Career Digital Twin Platform**  
-*Connecting Talent. Transforming Careers. Strengthening Healthcare.*
+**Developer:** Bhargava Reddy Kandukuri  
+**Live Application:** https://carebridge-ai.wittymushroom-dfd54f55.eastasia.azurecontainerapps.io/
 
-CareBridge AI helps Registered Nurses, healthcare employers, and regulators navigate international healthcare mobility using explainable AI job matching, deterministic statutory licensing checks, multi-objective career pathway optimization, and WHO 2026 ethical recruitment safeguards — built to run at **₹0 additional cost** using local CPU AI models (`all-MiniLM-L6-v2` + `spaCy`).
+CareBridge AI is a zero-cost, cloud-deployed healthcare career intelligence platform built to connect Registered Nurses with international opportunities across the **United Kingdom**, **Germany**, and the **United Arab Emirates** while separating AI semantic matching from deterministic statutory licensing rules.
 
----
+## Key Features
+- **Hybrid AI Job Matching:** Combines `all-MiniLM-L6-v2` (55%), `TF-IDF` (25%), and structured clinical skill overlap (20%) with `normalize_clinical_text()` synonym/negation handling.
+- **Deterministic Licensing Engine:** Validates UK NMC (IELTS/OET/CBT/OSCE), Germany Anerkennung, and UAE DHA/DoH/MOHAP rules (`60/60` = 100% evaluation accuracy).
+- **Resume Intelligence:** In-memory PDF extraction via PyMuPDF + `spaCy` (`en_core_web_sm`) with mandatory human-in-the-loop review and Android Chrome `Blob` materialization.
+- **Career Digital Twin & Pathway Optimizer:** NetworkX Dijkstra + Pareto frontier optimization (`25/25` = 100% prerequisite & feasibility accuracy).
+- **Live Healthcare Vacancies:** Authorized Jooble Regional APIs (`UK`, `DE`, `AE`) with persistent `100 req/day` quota protection.
+- **Security & Privacy:** Read-only shared demo isolation (`403`), `bcrypt` + JWT `token_version`, private Supabase PDF storage (`401`/`403`), and `DELETE /api/v1/auth/me`.
 
-## Core Capabilities
+## System Architecture
+- **Frontend:** React 19, TypeScript, Vite 6, Tailwind CSS (`/app/static`)
+- **Backend:** FastAPI, SQLAlchemy 2.0, Alembic, Uvicorn (`PORT=7860`)
+- **Database & Storage:** Supabase PostgreSQL 17.12 (`33` tables) + private Supabase Storage (`carebridge-credentials`)
+- **Hosting:** Azure Container Apps (`eastasia`, `1` vCPU, `2 GiB` RAM, `minReplicas=0`, `maxReplicas=1`, `SpendingLimit=On`)
 
-- **Consumer-Friendly Job Discovery & Pasted-Job Analyser:** Intelligent search with synonym/typo tolerance, saved jobs, sample vacancies, official international job portal links (NHS Jobs UK, Germany BA Jobsuche, UAE hospital portals), and a zero-cost pasted-job description analyser.
-- **Unified Career Plan & Career Digital Twin:** Combines UK (NMC), Germany (*Anerkennung*), and UAE (DHA, DoH, MOHAP, SHA) licensing checklists, Dijkstra/Pareto pathway comparisons (*Save Money*, *Save Time*, *Balanced Plan*), and hypothetical *Explore My Future Career* simulations.
-- **Profession-Aware Resume Extraction:** In-memory PyMuPDF + spaCy resume parser that classifies 9 professions, separates technical skills and academic projects from clinical nursing experience, and enforces backend safeguards for non-nursing profiles.
-- **Responsible Recruitment & Credential Integrity:** Active **36-country WHO 2026 Health Workforce Support & Safeguards List** alongside the 55-country 2023 historical baseline, listing fraud-risk screening, SHA-256 tamper-evident document hashing, and citation-grounded Career Assistant with explicit abstention.
+## AI Evaluation & Testing
+- **Structured Retrieval (30 queries):** TF-IDF P@5 `1.00` (nDCG@10 `0.7934`), MiniLM P@5 `0.98` (nDCG@10 `0.7822`)
+- **Paraphrase Stress Split (8 held-out queries):** TF-IDF `0.275`, MiniLM `0.35`, **Hybrid Normalized Ranker `0.45`**
+- **Test Suites:** `45/45` backend `pytest` passing; frontend `tsc -b && vite build` passing; Trivy `--ignore-unfixed` `0` fixable HIGH/CRITICAL CVEs.
 
----
-
-## Architecture & Tech Stack
-
-- **Frontend:** React 19, TypeScript, Vite, Tailwind CSS v4, Lucide Icons, Recharts, Vitest, Playwright
-- **Backend:** Python 3.11, FastAPI, SQLAlchemy 2.0, Alembic, Pydantic v2, PyMuPDF, spaCy (`en_core_web_sm`), Sentence Transformers (`all-MiniLM-L6-v2`), Scikit-learn (TF-IDF baseline), NetworkX, Pytest
-- **Database:** SQLite (local development) / PostgreSQL (`psycopg` v3, Supabase Session Pooler or Neon Free)
-
----
-
-## Measured Evaluation & Performance Results
-
-- **Automated Test Suites:** `41` backend Pytest tests passing, `5` frontend Vitest unit tests passing, and `6` Playwright desktop/mobile E2E suites passing (`360px`–`1920px` zero horizontal overflow).
-- **Local Runtime Footprint:** `all-MiniLM-L6-v2` cold boot `2.93 s`, `482.6 MB` RSS after load, `660.3 MB` peak RSS during batch encoding, `16.1 ms` cached repeat evaluation across 49 vacancies.
-
----
-
-## Local Installation & Quick Start
-
-### 1. Backend (FastAPI + SQLite)
+## Local Installation
 ```bash
-cd backend
-python3.11 -m venv .venv
-source .venv/bin/activate
-pip install -r requirements.txt
-python -m spacy download en_core_web_sm
-alembic upgrade head
-python scripts/generate_synthetic_data.py --seed 42 --seed-db
-uvicorn app.main:app --host 127.0.0.1 --port 8000
+# Backend
+cd backend && python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt && cp .env.example .env
+uvicorn app.main:app --reload --port 7860
+
+# Frontend
+cd frontend && npm ci && npm run build
 ```
 
-### 2. Frontend (React + Vite)
-```bash
-cd frontend
-npm install
-npm run dev
-```
-Open `http://localhost:5173`. Vite proxies `/api/*` requests to `http://127.0.0.1:8000`.
-
----
-
-## Zero-Cost Cloud Deployment (GitHub + Supabase + Hugging Face Docker Spaces)
-
-1. **Create a GitHub Repository:** Push the repository (`.gitignore` excludes `.env`, `carebridge.db`, `.venv/`, `node_modules/`, and `storage/uploads/`).
-2. **Create a Persistent PostgreSQL Database (Supabase Free / Neon Free):**
-   - On Supabase Free, copy the **Session Pooler (port `5432`, IPv4-compatible)** URI (`postgresql://postgres.<REF>:<PASSWORD>@aws-0-<REGION>.pooler.supabase.com:5432/postgres?sslmode=require`).
-3. **Create a Hugging Face Docker Space (CPU Basic Free — 16 GB RAM, ₹0):**
-   - Select **Docker** SDK (`app_port: 7860`). The root `Dockerfile` builds both the React SPA and FastAPI backend into a single container.
-   - Set **Encrypted Secrets:** `SECRET_KEY` (≥ 32 random chars), `DATABASE_URL`, `ADMIN_INITIAL_PASSWORD` (≥ 12 chars, not `DemoAdmin2026!`).
-   - Set **Variables:** `APP_ENV=production`, `DEBUG=false`, `PORT=7860`, `ENABLE_PUBLIC_LIVE_FEED_REDISTRIBUTION=false`, `ALLOW_EPHEMERAL_UPLOADS=false`.
-
-See [FINAL_AUDIT_REPORT.md](file:///Users/bhargavareddykandukuri/Desktop/CareBridge-AI/FINAL_AUDIT_REPORT.md) and [DEPLOYMENT_ZERO_COST.md](file:///Users/bhargavareddykandukuri/Desktop/CareBridge-AI/DEPLOYMENT_ZERO_COST.md) for backup/restore commands and operational caveats.
+## Limitations
+- Detailed statutory licensing rules currently cover **Registered Nurses** in the UK, Germany, and UAE; other healthcare professions receive general discovery and official regulatory links.
+- The held-out paraphrase benchmark contains 8 queries (expanding to 50+ is future work).

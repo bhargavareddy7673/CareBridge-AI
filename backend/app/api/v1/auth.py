@@ -15,6 +15,7 @@ from app.core.security import (
     hash_password,
     verify_password,
 )
+from app.services.credential_service import delete_credential_file
 from app.models import (
     CareerDigitalTwin,
     Country,
@@ -277,9 +278,7 @@ def delete_my_account(
     if current_user.profile:
         creds = db.query(Credential).filter(Credential.profile_id == current_user.profile.id).all()
         for cred in creds:
-            p = Path(cred.stored_path)
-            if p.exists() and p.is_file():
-                p.unlink(missing_ok=True)
+            delete_credential_file(cred.stored_path)
 
     db.delete(current_user)
     db.commit()

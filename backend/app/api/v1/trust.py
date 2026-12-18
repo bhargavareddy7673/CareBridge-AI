@@ -1,6 +1,7 @@
 from typing import Any, Dict, List, Optional
 
 from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi.responses import Response
 from sqlalchemy.orm import Session
 
 from app.core.audit import record_audit_log
@@ -10,7 +11,13 @@ from app.core.security import get_current_user, require_role
 from app.models import Credential, Employer, ProfessionalProfile, User
 from app.schemas.innovation import AssistantQueryRequest, WorkforceSimulationRequest
 from app.services.career_assistant import answer_career_question
-from app.services.credential_service import save_credential_file, verify_stored_file_integrity
+from app.services.credential_service import (
+    delete_credential_file,
+    read_credential_file,
+    save_credential_file,
+    verify_stored_file_integrity,
+)
+from app.services.storage_backend import is_persistent_storage_configured
 from app.services.ethics_engine import evaluate_employer_ethical_alerts, evaluate_ethical_recruitment_context
 from app.services.workforce_simulator import run_workforce_simulation
 
@@ -85,16 +92,18 @@ async def upload_credential(
     current_user: User = Depends(require_role("candidate")),
     db: Session = Depends(get_db),
 ) -> Dict[str, Any]:
+    if current_user.is_demo:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Shared demo accounts are read-only. Register a free personal account to upload documents.",
+        )
     profile = db.query(ProfessionalProfile).filter(ProfessionalProfile.user_id == current_user.id).first()
     if not profile:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate profile not found.")
-    from app.core.config import get_settings
-
-    app_settings = get_settings()
-    if app_settings.is_production and not app_settings.ALLOW_EPHEMERAL_UPLOADS:
+    if not is_persistent_storage_configured():
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-            detail="Private document uploads are disabled on ephemeral public hosting until persistent private storage is configured.",
+            detail="Private document uploads are disabled until persistent private storage is configured.",
         )
 
     raw_bytes = await file.read()
@@ -160,6 +169,65 @@ def check_credential_integrity(
         "status": cred.status,
         **verify_stored_file_integrity(cred.stored_path, cred.sha256_hash),
     }
+
+
+@router.get("/credentials/{credential_id}/download")
+def download_credential(
+    credential_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    cred = db.query(Credential).filter(Credential.id == credential_id).first()
+    if not cred:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found.")
+
+    role = current_user.role.name if current_user.role else ""
+    if role == "candidate":
+        if not current_user.profile or cred.profile_id != current_user.profile.id:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized access.")
+    elif role == "admin":
+        if current_user.is_demo and cred.profile and not cred.profile.is_synthetic:
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Demo admin cannot download real user documents.")
+    else:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Forbidden.")
+
+    try:
+        raw = read_credential_file(cred.stored_path)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Stored file not found.") from exc
+
+    return Response(
+        content=raw,
+        media_type=cred.mime_type or "application/octet-stream",
+        headers={"Content-Disposition": f'attachment; filename="{cred.original_filename}"'},
+    )
+
+
+@router.delete("/credentials/{credential_id}", status_code=status.HTTP_200_OK)
+def delete_credential(
+    credential_id: int,
+    request: Request,
+    current_user: User = Depends(require_role("candidate")),
+    db: Session = Depends(get_db),
+) -> Dict[str, Any]:
+    cred = db.query(Credential).filter(Credential.id == credential_id).first()
+    if not cred:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Credential not found.")
+    if not current_user.profile or cred.profile_id != current_user.profile.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Unauthorized access.")
+
+    delete_credential_file(cred.stored_path)
+    db.delete(cred)
+    db.commit()
+    record_audit_log(
+        db,
+        action="CREDENTIAL_DELETED",
+        resource_type="credential",
+        resource_id=str(credential_id),
+        user_id=current_user.id,
+        ip_address=request.client.host if request.client else "local",
+    )
+    return {"status": "deleted", "credential_id": credential_id}
 
 
 @router.post("/assistant/ask")

@@ -16,11 +16,19 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 WORKDIR /app
 
-RUN apt-get update && apt-get install -y --no-install-recommends build-essential && rm -rf /var/lib/apt/lists/*
-
 COPY backend/requirements.txt ./requirements.txt
-RUN pip install --no-cache-dir -r requirements.txt && \
-    python -m spacy download en_core_web_sm && \
+RUN --mount=type=cache,target=/root/.cache/pip \
+    apt-get update && \
+    apt-get upgrade -y --no-install-recommends && \
+    apt-get install -y --no-install-recommends build-essential && \
+    pip install --default-timeout=300 --index-url https://download.pytorch.org/whl/cpu torch==2.10.0 && \
+    pip install --default-timeout=300 -r requirements.txt && \
+    pip install --default-timeout=300 --upgrade setuptools wheel && \
+    pip check && \
+    apt-get purge -y --auto-remove build-essential && \
+    rm -rf /var/lib/apt/lists/*
+
+RUN python -m spacy download en_core_web_sm && \
     mkdir -p /app/models_cache && \
     python -c "from sentence_transformers import SentenceTransformer; SentenceTransformer('sentence-transformers/all-MiniLM-L6-v2', device='cpu', token=False)"
 

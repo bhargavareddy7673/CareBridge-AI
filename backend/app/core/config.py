@@ -20,7 +20,11 @@ class Settings(BaseSettings):
     ADMIN_EMAIL: str = "admin@carebridge.ai"
     ADMIN_INITIAL_PASSWORD: str = "DemoAdmin2026!"
     ENABLE_PUBLIC_DEMO_ACCOUNTS: bool = True
-    ALLOW_EPHEMERAL_UPLOADS: bool = False
+    STORAGE_BACKEND: str = "auto"
+    SUPABASE_URL: str = ""
+    SUPABASE_SECRET_KEY: str = ""
+    SUPABASE_SERVICE_ROLE_KEY: str = ""
+    SUPABASE_STORAGE_BUCKET: str = "carebridge-credentials"
     ENABLE_PUBLIC_LIVE_FEED_REDISTRIBUTION: bool = False
 
     CORS_ORIGINS: str = "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173"
@@ -70,6 +74,10 @@ class Settings(BaseSettings):
         env_file_encoding="utf-8",
         extra="ignore",
     )
+
+    @property
+    def effective_supabase_key(self) -> str:
+        return (self.SUPABASE_SECRET_KEY or self.SUPABASE_SERVICE_ROLE_KEY).strip()
 
     @property
     def is_production(self) -> bool:

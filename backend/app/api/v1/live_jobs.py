@@ -582,12 +582,13 @@ def list_live_jobs_and_match(
             "results": [],
         }
 
-    active_rows = (
-        db.query(LiveVacancy)
-        .filter(LiveVacancy.status == "active")
-        .order_by(LiveVacancy.last_seen_at.desc(), LiveVacancy.id.desc())
-        .all()
-    )
+    from app.core.config import get_settings
+
+    app_settings = get_settings()
+    q_active = db.query(LiveVacancy).filter(LiveVacancy.status == "active")
+    if app_settings.is_production and not app_settings.ENABLE_PUBLIC_LIVE_FEED_REDISTRIBUTION:
+        q_active = q_active.filter(LiveVacancy.provider != "nhs_jobs")
+    active_rows = q_active.order_by(LiveVacancy.last_seen_at.desc(), LiveVacancy.id.desc()).all()
     all_dicts = [_live_vacancy_to_job_dict(r) for r in active_rows]
     by_id = {d["id"]: d for d in all_dicts}
     browse_specialties = get_browse_specialties(all_dicts)

@@ -1,6 +1,7 @@
 import hashlib
 import os
 import threading
+import re
 import time
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -17,6 +18,32 @@ _EMBED_MODEL = None
 _MODEL_LOCK = threading.Lock()
 _VECTOR_CACHE: Dict[str, np.ndarray] = {}
 _CACHE_LOCK = threading.Lock()
+
+
+_CLINICAL_SYNONYMS = {
+    r"\bicu\b": "icu intensive care critical care",
+    r"\bintensive care\b": "intensive care icu critical care",
+    r"\bcritical care\b": "critical care icu intensive care",
+    r"\bhaemodialysis\b": "haemodialysis hemodialysis dialysis renal",
+    r"\bhemodialysis\b": "hemodialysis haemodialysis dialysis renal",
+    r"\ba&e\b": "emergency department er acute care",
+    r"\bemergency room\b": "emergency department er acute care",
+    r"\bperioperative\b": "perioperative operating theatre surgical",
+    r"\boperating theatre\b": "operating theatre perioperative surgical",
+    r"\bnicu\b": "nicu neonatal intensive care",
+    r"\bpaediatric\b": "paediatric pediatric",
+    r"\bpediatric\b": "pediatric paediatric",
+}
+_NEGATION_RE = re.compile(r"\b(?:no|without|lacks?|never)\s+(?:[a-z]+\s+){0,2}(?:experience|background|training)\b", re.I)
+
+
+def normalize_clinical_text(text: str) -> str:
+    """Normalize UK/US clinical spelling, abbreviations, and strip simple negative-experience clauses."""
+    cleaned = _NEGATION_RE.sub(" ", text or "")
+    lowered = cleaned.lower()
+    for pat, repl in _CLINICAL_SYNONYMS.items():
+        lowered = re.sub(pat, repl, lowered)
+    return lowered
 
 
 def get_embedding_model():
@@ -127,8 +154,8 @@ def match_candidate_to_jobs(
     if not jobs:
         return [], {"semantic_ms": 0.0, "tfidf_ms": 0.0}
 
-    cand_text = build_candidate_text(candidate_state)
-    job_texts = [build_job_text(j) for j in jobs]
+    cand_text = normalize_clinical_text(build_candidate_text(candidate_state))
+    job_texts = [normalize_clinical_text(build_job_text(j)) for j in jobs]
 
     t0 = time.perf_counter()
     cand_vec = encode_texts([cand_text])[0]
@@ -161,11 +188,15 @@ def match_candidate_to_jobs(
             else:
                 missing_skills.append(sk)
 
-        desc_lower = (job.get("description", "") + " " + job.get("specialty", "")).lower()
+        desc_lower = normalize_clinical_text(job.get("description", "") + " " + job.get("specialty", ""))
         for sk_lower, sk_orig in cand_skills_lower.items():
             key_token = sk_lower.split("&")[0].strip()
             if len(key_token) > 4 and key_token in desc_lower and sk_orig not in matched_skills:
                 matched_skills.append(sk_orig)
+
+        skill_denom = max(len(job_skills), len(cand_skills_lower), 1)
+        skill_overlap = min(1.0, len(matched_skills) / skill_denom)
+        hybrid = round(0.55 * sem + 0.25 * tfidf + 0.20 * skill_overlap, 4)
 
         elig = evaluate_job_eligibility(candidate_state, job)
         elig_status = elig["eligibility_status"]
@@ -227,6 +258,7 @@ def match_candidate_to_jobs(
                 "job_id": job["id"],
                 "title": job["title"],
                 "display_title": job.get("display_title", job["title"]),
+                "hybrid_score": hybrid,
                 "organization_name": job.get("organization_name", ""),
                 "facility_type": job.get("facility_type", ""),
                 "country_iso": job["country_iso"],

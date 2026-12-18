@@ -191,8 +191,19 @@ export function ResumeIntelligencePage() {
     setSavedConfirmed(false);
     setUploading(true);
     try {
+      let buffer: ArrayBuffer;
+      try {
+        buffer = await file.arrayBuffer();
+      } catch {
+        setStatusMsg(
+          'Unable to read the selected PDF from your device. Please save it to local Downloads and try again.',
+        );
+        setUploading(false);
+        return;
+      }
+      const blob = new Blob([buffer], { type: file.type || 'application/pdf' });
       const form = new FormData();
-      form.append('file', file);
+      form.append('file', blob, file.name);
       const res = await apiRequest<ExtractedResume>('/profiles/me/resume/extract', {
         method: 'POST',
         body: form,

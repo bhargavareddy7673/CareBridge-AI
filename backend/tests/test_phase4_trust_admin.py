@@ -31,8 +31,35 @@ def test_who_safeguards_ethical_policy_non_discriminatory(client):
 
 
 def test_credential_upload_sha256_integrity_and_human_review(client):
-    cand_token = _login(client, "ananya.sharma@demo.carebridge.ai", "DemoNurse2026!")
-    admin_token = _login(client, "admin@carebridge.ai", "DemoAdmin2026!")
+    reg_res = client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "cred_test_nurse@example.com",
+            "password": "TestPassword2026!",
+            "full_name": "Cred Test Nurse",
+            "role": "candidate",
+        },
+    )
+    assert reg_res.status_code in (200, 201)
+    cand_token = _login(client, "cred_test_nurse@example.com", "TestPassword2026!")
+    from app.main import app as fastapi_app
+    from app.core.database import get_db
+    from app.core.security import hash_password
+    from app.models.user import Role, User
+    db_gen = fastapi_app.dependency_overrides[get_db]()
+    s = next(db_gen)
+    try:
+        admin_role = s.query(Role).filter(Role.name == "admin").first()
+        u = s.query(User).filter(User.email == "test_admin_review@example.com").first()
+        if not u:
+            s.add(User(email="test_admin_review@example.com", password_hash=hash_password("TestAdminPass2026!"), full_name="Test Admin", role_id=admin_role.id, is_active=True, is_demo=False))
+            s.commit()
+    finally:
+        try:
+            next(db_gen)
+        except StopIteration:
+            pass
+    admin_token = _login(client, "test_admin_review@example.com", "TestAdminPass2026!")
 
     pdf_payload = b"%PDF-1.4\n1 0 obj << /Type /Catalog >> endobj\n%%EOF"
     up_res = client.post(
@@ -115,7 +142,24 @@ def test_career_assistant_citations_and_abstention(client):
 
 def test_employer_workforce_simulator_and_admin_overview(client):
     emp_token = _login(client, "recruiter@nhs-royaldemo.uk.example", "DemoEmployer2026!")
-    admin_token = _login(client, "admin@carebridge.ai", "DemoAdmin2026!")
+    from app.main import app as fastapi_app
+    from app.core.database import get_db
+    from app.core.security import hash_password
+    from app.models.user import Role, User
+    db_gen = fastapi_app.dependency_overrides[get_db]()
+    s = next(db_gen)
+    try:
+        admin_role = s.query(Role).filter(Role.name == "admin").first()
+        u = s.query(User).filter(User.email == "test_admin_review@example.com").first()
+        if not u:
+            s.add(User(email="test_admin_review@example.com", password_hash=hash_password("TestAdminPass2026!"), full_name="Test Admin", role_id=admin_role.id, is_active=True, is_demo=False))
+            s.commit()
+    finally:
+        try:
+            next(db_gen)
+        except StopIteration:
+            pass
+    admin_token = _login(client, "test_admin_review@example.com", "TestAdminPass2026!")
 
     sim_res = client.post(
         "/api/v1/trust/workforce-simulator",

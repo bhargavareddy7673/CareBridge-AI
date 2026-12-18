@@ -53,20 +53,43 @@ export async function apiRequest<T>(
     headers.set('Content-Type', 'application/json');
   }
 
+  const method = (options.method || 'GET').toUpperCase();
+  const canRetry =
+    method === 'GET' ||
+    method === 'HEAD' ||
+    method === 'OPTIONS' ||
+    path === '/profiles/me/resume/extract';
+
   let res: Response;
   try {
     res = await fetch(`${API_BASE}${path}`, {
       ...options,
       headers,
     });
-  } catch (err) {
-    if (isAbortError(err)) {
-      throw err;
-    }
-    throw new ApiError(
-      0,
-      'Unable to reach CareBridge AI right now. Please check that the service is running and try again.',
+  } catch (firstErr) {
+    if (isAbortError(firstErr) || !canRetry) {
+      if (isAbortError(firstErr)) throw firstErr;
+      throw new ApiError(
+        0,
+        'Unable to reach CareBridge AI right now. Please check your connection and try again.',
       );
+    }
+    // Retry once after a brief pause for idempotent requests on mobile network hiccups or cold-start wake-up
+    try {
+      await new Promise((r) => setTimeout(r, 2000));
+      res = await fetch(`${API_BASE}${path}`, {
+        ...options,
+        headers,
+      });
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw err;
+      }
+      throw new ApiError(
+        0,
+        'Network connection interrupted while contacting CareBridge AI. If the server was waking from idle, please wait a few seconds and try again.',
+      );
+    }
   }
 
   if (!res.ok) {

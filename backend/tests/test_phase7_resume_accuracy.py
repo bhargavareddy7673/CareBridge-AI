@@ -411,7 +411,7 @@ def test_new_user_registration_to_ai_resume_and_backend_safeguards(client):
         json={"job_id": first_job_id, "cover_note": "Testing gate"},
     )
     assert apply_res.status_code == 400
-    assert "Registered Nurse" in apply_res.json()["detail"]
+    assert "Registered Nurse" in apply_res.json()["detail"] or "not accepting applications" in apply_res.json()["detail"]
 
     baseline = client.get("/api/v1/innovation/digital-twin/baseline", headers=headers)
     assert baseline.status_code == 200

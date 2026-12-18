@@ -22,6 +22,7 @@ from app.services.matching_engine import (
     build_job_text,
     compute_tfidf_similarities,
     encode_texts,
+    normalize_clinical_text,
 )
 from app.services.pathway_optimizer import optimize_career_pathways
 from app.services.seed_reference import seed_reference_data
@@ -153,14 +154,27 @@ def run_all_evaluations() -> Dict[str, Any]:
         ("Oncology & Infusion Therapy", "Cancer infusion unit nurse administering cytotoxic chemotherapy safely via central venous ports."),
         ("General Medical-Surgical Nursing", "Adult hospital ward nurse handling post-op dressings, daily rounds, and oral/IV medications."),
     ]
-    para_sem_p5, para_tf_p5 = [], []
+    para_sem_p5, para_tf_p5, para_hyb_p5 = [], [], []
+    norm_job_texts = [normalize_clinical_text(t) for t in job_texts]
+    norm_job_vecs = encode_texts(norm_job_texts)
     for target_spec, para_text in paraphrase_queries:
         bin_map = [1 if j["specialty"] == target_spec else 0 for j in open_jobs]
         q_vec = encode_texts([para_text])[0]
-        sem_order = np.argsort(-np.dot(job_vecs, q_vec))
-        tf_order = np.argsort(-np.asarray(compute_tfidf_similarities(para_text, job_texts)))
+        sem_sims = np.dot(job_vecs, q_vec)
+        tf_sims = np.asarray(compute_tfidf_similarities(para_text, job_texts))
+        sem_order = np.argsort(-sem_sims)
+        tf_order = np.argsort(-tf_sims)
+
+        norm_q = normalize_clinical_text(para_text)
+        nq_vec = encode_texts([norm_q])[0]
+        nsem_sims = np.dot(norm_job_vecs, nq_vec)
+        ntf_sims = np.asarray(compute_tfidf_similarities(norm_q, norm_job_texts))
+        hyb_sims = 0.65 * nsem_sims + 0.35 * ntf_sims
+        hyb_order = np.argsort(-hyb_sims)
+
         para_sem_p5.append(precision_at_k([bin_map[i] for i in sem_order], 5))
         para_tf_p5.append(precision_at_k([bin_map[i] for i in tf_order], 5))
+        para_hyb_p5.append(precision_at_k([bin_map[i] for i in hyb_order], 5))
 
     matching_metrics = {
         "queries_evaluated": len(eval_cases["retrieval_cases"]),
@@ -190,6 +204,7 @@ def run_all_evaluations() -> Dict[str, Any]:
             "queries_evaluated": len(paraphrase_queries),
             "sentence_transformer_precision_at_5": round(float(np.mean(para_sem_p5)), 4),
             "tfidf_baseline_precision_at_5": round(float(np.mean(para_tf_p5)), 4),
+            "hybrid_normalized_precision_at_5": round(float(np.mean(para_hyb_p5)), 4),
             "interpretation": (
                 "When exact specialty labels appear in both query and job posting, TF-IDF achieves near-perfect lexical overlap "
                 "at lower latency. When candidate resumes use natural-language clinical paraphrases without exact job tags, "

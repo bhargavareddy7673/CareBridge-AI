@@ -38,3 +38,8 @@ cd frontend && npm ci && npm run build
 ## Limitations
 - Detailed statutory licensing rules currently cover **Registered Nurses** in the UK, Germany, and UAE; other healthcare professions receive general discovery and official regulatory links.
 - The held-out paraphrase benchmark contains 8 queries (expanding to 50+ is future work).
+
+## CareBridge AI on Agensi
+- **Standalone Agent Skill:** **Global Nursing Career Navigator (V1.1.0)** is an approved, standalone AI agent skill available on the Agensi Marketplace as a **$5 one-time purchase**.
+- **Security & Verification:** Passed Agensi's **8-point security scan** and is publicly listed at: https://agensi.io/skills/carebridge-ai-global-nursing-career-navigator
+- **Scope Distinction:** The Agensi skill is a standalone agent skill for AI assistants, separate from the full **CareBridge AI V1.3** web application (FastAPI/React/Supabase/Azure Container Apps) described above.

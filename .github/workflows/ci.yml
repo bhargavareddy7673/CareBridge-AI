@@ -26,6 +26,8 @@ jobs:
         run: |
           cd backend
           alembic upgrade head
+          python scripts/generate_synthetic_data.py
+          python scripts/run_evaluation.py
           pytest tests/ -v
 
   frontend-tests:
